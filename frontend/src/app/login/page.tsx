@@ -1,205 +1,299 @@
 "use client";
 
-import { useState } from "react";
-import { useRouter } from "next/navigation";
-import { QrCode, Lock, User, AlertCircle, Sparkles, CheckCircle2, Eye, EyeOff, ArrowRight } from "lucide-react";
+import { Suspense, useEffect, useState } from "react";
+import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
+import {
+  ShieldCheck,
+  Building2,
+  Mail,
+  Lock,
+  ArrowRight,
+  AlertCircle,
+  Loader2,
+  CheckCircle2,
+} from "lucide-react";
+import {
+  API_BASE_URL,
+  MembershipSummary,
+  resolveHomeRoute,
+  saveAuthSession,
+} from "@/config";
 
-import { API_BASE_URL } from "@/config";
-
-export default function LoginPage() {
+function LoginForm() {
   const router = useRouter();
-  const [username, setUsername] = useState("");
+  const searchParams = useSearchParams();
+  const redirectTarget = searchParams.get("redirect");
+  const initialSlug = searchParams.get("institution") || "";
+
+  const [emailOrEnrollment, setEmailOrEnrollment] = useState("");
   const [password, setPassword] = useState("");
-  const [showPassword, setShowPassword] = useState(false);
+  const [institutionSlug, setInstitutionSlug] = useState(initialSlug);
+  const [showAdvancedSlug, setShowAdvancedSlug] = useState(Boolean(initialSlug));
+
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
 
-  const handleLogin = async (overrideUser?: string, overridePass?: string) => {
-    setLoading(true);
+  // Multi-institution selection state
+  const [selectionToken, setSelectionToken] = useState<string | null>(null);
+  const [memberships, setMemberships] = useState<MembershipSummary[]>([]);
+  const [userName, setUserName] = useState<string>("");
+
+  useEffect(() => {
+    if (initialSlug) {
+      setInstitutionSlug(initialSlug);
+      setShowAdvancedSlug(true);
+    }
+  }, [initialSlug]);
+
+  const completeNavigation = (user: any) => {
+    if (redirectTarget && redirectTarget.startsWith("/")) {
+      router.push(redirectTarget);
+    } else {
+      router.push(resolveHomeRoute(user));
+    }
+  };
+
+  const handleLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
     setError("");
-
-    const loginUser = overrideUser || username;
-    const loginPass = overridePass || password;
-
+    setLoading(true);
     try {
+      const payload: Record<string, any> = {
+        email_or_enrollment: emailOrEnrollment.trim(),
+        password,
+      };
+      if (institutionSlug.trim()) {
+        payload.institution_slug = institutionSlug.trim().toLowerCase();
+      }
+
       const res = await fetch(`${API_BASE_URL}/api/v1/auth/login`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email_or_enrollment: loginUser, password: loginPass }),
+        credentials: "include",
+        body: JSON.stringify(payload),
       });
 
       const data = await res.json();
       if (!res.ok) {
-        throw new Error(data.detail || "Login failed");
+        setError(data.detail || "Invalid credentials or account inactive.");
+        return;
       }
 
-      // Save token & user in localStorage for client state
-      localStorage.setItem("smartattend_token", data.access_token);
-      localStorage.setItem("smartattend_user", JSON.stringify(data.user));
-
-      // Redirect after login
-      const urlParams = new URLSearchParams(window.location.search);
-      const redirectUrl = urlParams.get("redirect");
-
-      if (redirectUrl) {
-        router.push(redirectUrl);
-      } else if (data.user.role === "STUDENT") {
-        router.push("/student");
-      } else if (data.user.role === "FACULTY") {
-        router.push("/faculty");
-      } else {
-        router.push("/admin");
+      if (data.requires_institution_selection) {
+        setSelectionToken(data.access_token);
+        setMemberships(data.memberships || []);
+        setUserName(data.user?.full_name || "");
+        return;
       }
-    } catch (err: any) {
-      setError(err.message || "An error occurred during login");
+
+      saveAuthSession(data);
+      completeNavigation(data.user);
+    } catch {
+      setError("Unable to reach SmartAttend authentication server.");
     } finally {
       setLoading(false);
     }
   };
 
-  const quickLogin = (role: "STUDENT" | "FACULTY" | "ADMIN") => {
-    if (role === "STUDENT") {
-      setUsername("251943004001");
-      setPassword("Student@123");
-      handleLogin("251943004001", "Student@123");
-    } else if (role === "FACULTY") {
-      setUsername("akash.thakkar@nsit.ac.in");
-      setPassword("Faculty@123");
-      handleLogin("akash.thakkar@nsit.ac.in", "Faculty@123");
-    } else {
-      setUsername("admin@nsit.ac.in");
-      setPassword("Admin@123");
-      handleLogin("admin@nsit.ac.in", "Admin@123");
+  const handleSelectInstitution = async (institutionId: number) => {
+    if (!selectionToken) return;
+    setError("");
+    setLoading(true);
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/v1/auth/select-institution`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${selectionToken}`,
+        },
+        credentials: "include",
+        body: JSON.stringify({ institution_id: institutionId }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data.detail || "Unable to select institution.");
+        return;
+      }
+      saveAuthSession(data);
+      completeNavigation(data.user);
+    } catch {
+      setError("Unable to complete institution selection.");
+    } finally {
+      setLoading(false);
     }
   };
 
   return (
-    <div className="min-h-[100dvh] bg-slate-950 flex flex-col items-center justify-center p-4 sm:p-6 relative overflow-hidden pt-safe pb-safe">
-      {/* Glow Orbs */}
-      <div className="absolute top-1/4 left-1/4 w-80 h-80 bg-blue-600/15 rounded-full blur-3xl pointer-events-none" />
-      <div className="absolute bottom-1/4 right-1/4 w-80 h-80 bg-indigo-600/15 rounded-full blur-3xl pointer-events-none" />
-
-      <div className="w-full max-w-md bg-slate-900/90 border border-slate-800/90 rounded-3xl shadow-2xl backdrop-blur-xl p-5 sm:p-8 z-10 space-y-6">
-        {/* Header Branding */}
-        <div className="flex items-center gap-3">
-          <div className="p-2.5 bg-gradient-to-br from-blue-600 to-indigo-600 rounded-2xl shadow-lg shadow-blue-500/25">
-            <QrCode className="w-7 h-7 text-white" />
-          </div>
-          <div>
-            <h1 className="text-xl sm:text-2xl font-black text-white tracking-tight">SmartAttend</h1>
-            <p className="text-xs text-slate-400 font-medium">NSIT-IFSCS • B.Tech Cyber Security</p>
-          </div>
+    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col justify-center items-center px-4 py-12">
+      <div className="w-full max-w-md space-y-6">
+        <div className="text-center space-y-2">
+          <Link href="/" className="inline-flex items-center gap-2 text-blue-400 font-bold text-xl">
+            <ShieldCheck className="w-7 h-7" />
+            <span>SmartAttend</span>
+          </Link>
+          <h1 className="text-2xl font-bold text-white">
+            {selectionToken ? "Select Active Institution" : "Sign In to Your Campus"}
+          </h1>
+          <p className="text-sm text-slate-400">
+            {selectionToken
+              ? `Welcome${userName ? `, ${userName}` : ""}. Choose which institution workspace to open.`
+              : "Use your global institutional email or campus enrollment identifier."}
+          </p>
         </div>
 
-        {error && (
-          <div className="p-3.5 bg-red-500/10 border border-red-500/30 rounded-2xl text-red-400 text-xs flex items-center gap-2.5">
-            <AlertCircle className="w-4 h-4 shrink-0" />
-            <span className="leading-snug">{error}</span>
-          </div>
-        )}
-
-        <form onSubmit={(e) => { e.preventDefault(); handleLogin(); }} className="space-y-4">
-          <div>
-            <label className="block text-[11px] font-bold text-slate-300 uppercase tracking-wider mb-1.5">
-              Enrollment No. or Email
-            </label>
-            <div className="relative">
-              <User className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
-              <input
-                type="text"
-                value={username}
-                onChange={(e) => setUsername(e.target.value)}
-                placeholder="e.g. 251943004001"
-                autoComplete="username"
-                autoCapitalize="none"
-                className="w-full bg-slate-950/80 border border-slate-700/80 rounded-xl pl-10 pr-4 py-3 text-sm sm:text-sm text-white placeholder-slate-500 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 transition"
-                required
-              />
+        <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-2xl space-y-5">
+          {error && (
+            <div className="flex items-start gap-2.5 p-3.5 rounded-xl bg-red-950/50 border border-red-500/40 text-red-200 text-sm">
+              <AlertCircle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
+              <span>{error}</span>
             </div>
-          </div>
+          )}
 
-          <div>
-            <label className="block text-[11px] font-bold text-slate-300 uppercase tracking-wider mb-1.5">
-              Password
-            </label>
-            <div className="relative">
-              <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
-              <input
-                type={showPassword ? "text" : "password"}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="••••••••"
-                autoComplete="current-password"
-                className="w-full bg-slate-950/80 border border-slate-700/80 rounded-xl pl-10 pr-11 py-3 text-sm sm:text-sm text-white placeholder-slate-500 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 transition"
-                required
-              />
+          {selectionToken ? (
+            <div className="space-y-3">
+              {memberships.map((m) => (
+                <button
+                  key={m.institution_id}
+                  type="button"
+                  disabled={loading}
+                  onClick={() => handleSelectInstitution(m.institution_id)}
+                  className="w-full text-left p-4 rounded-xl bg-slate-950 border border-slate-800 hover:border-blue-500/60 hover:bg-slate-800/70 transition flex items-center justify-between gap-3"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="w-10 h-10 rounded-xl bg-blue-600/15 border border-blue-500/30 flex items-center justify-center text-blue-400 shrink-0">
+                      <Building2 className="w-5 h-5" />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="font-semibold text-white truncate">{m.institution_name}</p>
+                      <p className="text-xs text-slate-400">
+                        Role: <span className="text-blue-300 font-semibold">{m.role}</span> · @{m.institution_slug}
+                      </p>
+                    </div>
+                  </div>
+                  <ArrowRight className="w-4 h-4 text-slate-400 shrink-0" />
+                </button>
+              ))}
+
               <button
                 type="button"
-                onClick={() => setShowPassword(!showPassword)}
-                className="absolute right-3 top-3 p-0.5 text-slate-400 hover:text-slate-200"
-                aria-label={showPassword ? "Hide password" : "Show password"}
+                onClick={() => {
+                  setSelectionToken(null);
+                  setMemberships([]);
+                  setError("");
+                }}
+                className="w-full py-2 text-xs text-slate-400 hover:text-slate-200 transition"
               >
-                {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                Use a different account
               </button>
             </div>
-          </div>
+          ) : (
+            <form onSubmit={handleLogin} className="space-y-4">
+              <div>
+                <label className="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-1.5">
+                  Email or Enrollment No.
+                </label>
+                <div className="relative">
+                  <Mail className="w-4 h-4 text-slate-500 absolute left-3.5 top-3.5" />
+                  <input
+                    type="text"
+                    required
+                    value={emailOrEnrollment}
+                    onChange={(e) => setEmailOrEnrollment(e.target.value)}
+                    placeholder="you@institution.edu"
+                    className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-white placeholder:text-slate-600 focus:outline-none focus:border-blue-500"
+                  />
+                </div>
+              </div>
 
-          <button
-            type="submit"
-            disabled={loading}
-            className="w-full py-3.5 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 active:scale-98 text-white font-bold text-sm rounded-xl shadow-lg shadow-blue-600/30 transition disabled:opacity-50 flex items-center justify-center gap-2"
-          >
-            {loading ? (
-              <>
-                <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                <span>Signing In...</span>
-              </>
-            ) : (
-              <>
-                <span>Sign In to Account</span>
-                <ArrowRight className="w-4 h-4" />
-              </>
-            )}
-          </button>
-        </form>
+              <div>
+                <label className="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-1.5">
+                  Password
+                </label>
+                <div className="relative">
+                  <Lock className="w-4 h-4 text-slate-500 absolute left-3.5 top-3.5" />
+                  <input
+                    type="password"
+                    required
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="••••••••"
+                    className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-white placeholder:text-slate-600 focus:outline-none focus:border-blue-500"
+                  />
+                </div>
+              </div>
 
-        {/* Quick Demo Login Preset Buttons */}
-        <div className="pt-4 border-t border-slate-800">
-          <div className="flex items-center gap-1.5 text-xs text-blue-400 font-semibold mb-2.5">
-            <Sparkles className="w-3.5 h-3.5" />
-            <span>Instant Demo Login (One-Tap)</span>
-          </div>
+              {showAdvancedSlug ? (
+                <div>
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-1.5">
+                    Institution Slug (Optional)
+                  </label>
+                  <div className="relative">
+                    <Building2 className="w-4 h-4 text-slate-500 absolute left-3.5 top-3.5" />
+                    <input
+                      type="text"
+                      value={institutionSlug}
+                      onChange={(e) => setInstitutionSlug(e.target.value)}
+                      placeholder="e.g. nsit-ifscs"
+                      className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-white placeholder:text-slate-600 focus:outline-none focus:border-blue-500"
+                    />
+                  </div>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setShowAdvancedSlug(true)}
+                  className="text-xs text-blue-400 hover:text-blue-300"
+                >
+                  Signing in with enrollment number or specific campus slug?
+                </button>
+              )}
 
-          <div className="grid grid-cols-3 gap-2">
-            <button
-              onClick={() => quickLogin("STUDENT")}
-              className="p-2.5 bg-slate-800/80 hover:bg-slate-750 active:scale-95 text-xs font-semibold text-slate-200 rounded-xl border border-slate-700/60 transition flex flex-col items-center justify-center text-center"
-            >
-              <span className="text-sm">🎓</span>
-              <span className="font-bold text-white mt-0.5">Student</span>
-              <span className="text-[10px] text-slate-400">Dhrumil</span>
-            </button>
+              <button
+                type="submit"
+                disabled={loading}
+                className="w-full py-3 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-60 text-white font-semibold flex items-center justify-center gap-2 shadow-lg shadow-blue-900/30 transition"
+              >
+                {loading ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    Signing in...
+                  </>
+                ) : (
+                  <>
+                    Sign In
+                    <ArrowRight className="w-4 h-4" />
+                  </>
+                )}
+              </button>
+            </form>
+          )}
+        </div>
 
-            <button
-              onClick={() => quickLogin("FACULTY")}
-              className="p-2.5 bg-slate-800/80 hover:bg-slate-750 active:scale-95 text-xs font-semibold text-slate-200 rounded-xl border border-slate-700/60 transition flex flex-col items-center justify-center text-center"
-            >
-              <span className="text-sm">👨‍🏫</span>
-              <span className="font-bold text-white mt-0.5">Faculty</span>
-              <span className="text-[10px] text-slate-400">Dr. Akash</span>
-            </button>
-
-            <button
-              onClick={() => quickLogin("ADMIN")}
-              className="p-2.5 bg-slate-800/80 hover:bg-slate-750 active:scale-95 text-xs font-semibold text-slate-200 rounded-xl border border-slate-700/60 transition flex flex-col items-center justify-center text-center"
-            >
-              <span className="text-sm">⚙️</span>
-              <span className="font-bold text-white mt-0.5">Admin</span>
-              <span className="text-[10px] text-slate-400">Admin</span>
-            </button>
-          </div>
+        <div className="flex items-center justify-between text-xs text-slate-400 px-1">
+          <Link href="/invite" className="hover:text-blue-400 inline-flex items-center gap-1">
+            <CheckCircle2 className="w-3.5 h-3.5" />
+            Have an invitation token?
+          </Link>
+          <Link href="/register-institution" className="hover:text-blue-400">
+            Register new institution
+          </Link>
         </div>
       </div>
     </div>
+  );
+}
+
+export default function LoginPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="min-h-screen bg-slate-950 text-slate-300 flex items-center justify-center">
+          <Loader2 className="w-6 h-6 animate-spin text-blue-500" />
+        </div>
+      }
+    >
+      <LoginForm />
+    </Suspense>
   );
 }

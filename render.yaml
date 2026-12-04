@@ -1,12 +1,18 @@
 services:
   - type: web
-    name: nsit-attendance-backend
+    name: smartattend-saas-backend
     env: python
     region: singapore
     autoDeploy: true
-    buildCommand: pip install -r backend/requirements.txt || pip install -r requirements.txt
-    startCommand: cd backend && uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    buildCommand: pip install -r backend/requirements.txt
+    startCommand: cd backend && alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port $PORT
     envVars:
+      - key: ENVIRONMENT
+        value: production
+      - key: COOKIE_SECURE
+        value: "true"
+      - key: QR_ROTATION_SECONDS
+        value: "15"
       - key: PYTHONPATH
         value: ./backend
       - key: SECRET_KEY

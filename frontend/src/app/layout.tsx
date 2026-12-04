@@ -2,8 +2,8 @@ import type { Metadata, Viewport } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "SmartAttend - College Attendance System",
-  description: "Timetable-driven QR attendance management system",
+  title: "SmartAttend - Multi-Institution Attendance Platform",
+  description: "Commercial multi-institution timetable-driven attendance platform with 15-second synchronized QR & trusted-device anti-proxy security",
   appleWebApp: {
     capable: true,
     statusBarStyle: "black-translucent",
