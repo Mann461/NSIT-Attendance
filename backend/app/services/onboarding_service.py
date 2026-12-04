@@ -139,18 +139,20 @@ def create_institution_invite(
     expires_hours: int = 72,
     metadata: Optional[Dict[str, Any]] = None,
     client_ip: Optional[str] = None,
+    bypass_rate_limit: bool = False,
 ) -> Dict[str, Any]:
-    allowed, retry_after = invite_rate_limiter.is_allowed(
-        f"invite:inst:{institution_id}",
-        INVITE_MAX_REQUESTS,
-        INVITE_WINDOW_SECONDS,
-    )
-    if not allowed:
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail=f"Invitation rate limit exceeded. Retry after {retry_after} seconds.",
-            headers={"Retry-After": str(int(retry_after) or 1)},
+    if not bypass_rate_limit:
+        allowed, retry_after = invite_rate_limiter.is_allowed(
+            f"invite:inst:{institution_id}",
+            INVITE_MAX_REQUESTS,
+            INVITE_WINDOW_SECONDS,
         )
+        if not allowed:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail=f"Invitation rate limit exceeded. Retry after {retry_after} seconds.",
+                headers={"Retry-After": str(int(retry_after) or 1)},
+            )
 
     clean_role = (role or "").strip().upper()
     if clean_role not in ALLOWED_INVITE_ROLES:

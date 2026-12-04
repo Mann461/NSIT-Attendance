@@ -242,6 +242,7 @@ def execute_bulk_import_job(
                 invited_by_user_id=uploaded_by_user_id,
                 full_name=item["full_name"],
                 metadata=item["metadata"],
+                bypass_rate_limit=True,
             )
             success_count += 1
         except HTTPException as exc:

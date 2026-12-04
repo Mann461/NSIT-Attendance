@@ -150,7 +150,7 @@ export default function InstitutionAdminPage() {
       }
       if (memRes.ok) setMembers((await memRes.json()).items || []);
       if (invRes.ok) setInvites((await invRes.json()).items || []);
-      if (jobRes.ok) setJobs((await jobRes.json()).items || []);
+      if (jobRes.ok) setJobs(await jobRes.json());
       if (audRes.ok) setAuditLogs(await audRes.json());
     } catch {
       setError("Error loading Institution Admin workspace.");
@@ -322,7 +322,7 @@ export default function InstitutionAdminPage() {
         return;
       }
       setMsg(
-        `Bulk import completed: ${data.created_count ?? 0} created, ${data.skipped_count ?? 0} skipped, ${data.error_count ?? 0} errors.`
+        `Bulk import completed: ${data.success_count ?? 0} created, ${data.skipped_count ?? 0} skipped, ${data.error_count ?? 0} errors.`
       );
       setBulkPreview(null);
       await loadAll();
@@ -881,7 +881,7 @@ export default function InstitutionAdminPage() {
               {bulkPreview && (
                 <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-2 text-xs">
                   <p className="font-semibold text-white">
-                    Preview: {bulkPreview.total_rows} rows · {bulkPreview.valid_rows} valid ·{" "}
+                    Preview: {bulkPreview.total_rows} rows · {bulkPreview.valid_count} valid ·{" "}
                     {bulkPreview.error_count} errors
                   </p>
                   {bulkPreview.errors?.length > 0 && (
@@ -910,11 +910,11 @@ export default function InstitutionAdminPage() {
                 </thead>
                 <tbody className="divide-y divide-slate-800">
                   {jobs.map((j) => (
-                    <tr key={j.id}>
+                    <tr key={j.job_id}>
                       <td className="px-4 py-2.5 font-mono text-white">{j.filename}</td>
                       <td className="px-4 py-2.5">{j.import_type}</td>
                       <td className="px-4 py-2.5">{j.status}</td>
-                      <td className="px-4 py-2.5 text-emerald-400">{j.created_count}</td>
+                      <td className="px-4 py-2.5 text-emerald-400">{j.success_count}</td>
                       <td className="px-4 py-2.5 text-slate-400">{j.skipped_count}</td>
                       <td className="px-4 py-2.5 text-red-400">{j.error_count}</td>
                     </tr>
