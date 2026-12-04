@@ -165,6 +165,11 @@ def test_integrity_error_graceful_handling():
     student_role = student.user.role
 
     from app.models.schema import Device, DeviceResetLog
+    dev_ids = [d.id for d in db.query(Device.id).filter(Device.student_id == student_id).all()]
+    if dev_ids:
+        db.query(AttendanceRecord).filter(AttendanceRecord.device_id.in_(dev_ids)).update(
+            {AttendanceRecord.device_id: None}, synchronize_session=False
+        )
     db.query(DeviceResetLog).filter(DeviceResetLog.student_id == student_id).delete()
     db.query(Device).filter(Device.student_id == student_id).delete()
     db.commit()
@@ -285,6 +290,11 @@ def test_rate_limiting_enforcement():
     student_role = student.user.role
 
     from app.models.schema import Device, DeviceResetLog
+    dev_ids = [d.id for d in db.query(Device.id).filter(Device.student_id == student_id).all()]
+    if dev_ids:
+        db.query(AttendanceRecord).filter(AttendanceRecord.device_id.in_(dev_ids)).update(
+            {AttendanceRecord.device_id: None}, synchronize_session=False
+        )
     db.query(DeviceResetLog).filter(DeviceResetLog.student_id == student_id).delete()
     db.query(Device).filter(Device.student_id == student_id).delete()
     db.commit()

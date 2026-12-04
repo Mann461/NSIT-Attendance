@@ -1,29 +1,67 @@
-from pydantic import BaseModel, EmailStr, ConfigDict
-from typing import Optional, List, Any
+from pydantic import BaseModel, ConfigDict, Field, BeforeValidator
+from typing import Optional, List, Any, Dict, Annotated
 import datetime
+import re
 
-# --- Auth Schemas ---
+
+def _validate_email(v: str) -> str:
+    if not isinstance(v, str):
+        raise ValueError("Email must be a string")
+    cleaned = v.strip().lower()
+    if not re.match(r"^[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}$", cleaned):
+        raise ValueError("Invalid email address format")
+    return cleaned
+
+
+ValidatedEmail = Annotated[str, BeforeValidator(_validate_email)]
+
+
+# --- Auth & Multi-Tenant Identity Schemas ---
 class LoginRequest(BaseModel):
     email_or_enrollment: str
     password: str
+    institution_id: Optional[int] = None
+    institution_slug: Optional[str] = None
 
-class TokenResponse(BaseModel):
-    access_token: str
-    token_type: str = "bearer"
-    user: "UserResponse"
 
-class UserResponse(BaseModel):
+class SelectInstitutionRequest(BaseModel):
+    institution_id: int
+
+
+class RefreshTokenRequest(BaseModel):
+    refresh_token: Optional[str] = None
+
+
+class InstitutionSummary(BaseModel):
     id: int
-    email: str
-    full_name: str
-    role: str
-    student_profile: Optional["StudentResponse"] = None
-    faculty_profile: Optional["FacultyResponse"] = None
+    name: str
+    slug: str
+    institution_type: str
+    logo_url: Optional[str] = None
+    status: str
+    academic_year: Optional[str] = None
+    primary_color: Optional[str] = None
+    accent_color: Optional[str] = None
+    min_attendance_threshold: Optional[int] = 75
+    qr_rotation_seconds: Optional[int] = 15
 
     model_config = ConfigDict(from_attributes=True)
 
+
+class MembershipSummary(BaseModel):
+    id: int
+    institution_id: int
+    institution_name: str
+    institution_slug: str
+    institution_logo_url: Optional[str] = None
+    role: str
+    status: str
+    is_default: bool = False
+
+
 class StudentResponse(BaseModel):
     id: int
+    institution_id: Optional[int] = None
     user_id: int
     enrollment_no: str
     roll_no: str
@@ -33,14 +71,139 @@ class StudentResponse(BaseModel):
 
     model_config = ConfigDict(from_attributes=True)
 
+
 class FacultyResponse(BaseModel):
     id: int
+    institution_id: Optional[int] = None
     user_id: int
     employee_code: str
     department: str
     abbreviation: Optional[str] = None
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class UserResponse(BaseModel):
+    id: int
+    email: str
+    full_name: str
+    role: str
+    is_platform_admin: bool = False
+    email_verified: bool = True
+    active_institution: Optional[InstitutionSummary] = None
+    active_role: Optional[str] = None
+    memberships: List[MembershipSummary] = []
+    student_profile: Optional[StudentResponse] = None
+    faculty_profile: Optional[FacultyResponse] = None
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class TokenResponse(BaseModel):
+    access_token: str
+    refresh_token: Optional[str] = None
+    token_type: str = "bearer"
+    requires_institution_selection: bool = False
+    active_institution: Optional[InstitutionSummary] = None
+    active_role: Optional[str] = None
+    memberships: List[MembershipSummary] = []
+    user: UserResponse
+
+
+# --- Institution & Onboarding Schemas ---
+class InstitutionRegisterRequest(BaseModel):
+    name: str = Field(..., min_length=2, max_length=255)
+    official_email: ValidatedEmail
+    contact_person: str = Field(..., min_length=2, max_length=255)
+    phone: str = Field(..., min_length=5, max_length=50)
+    institution_type: str = "COLLEGE"
+    website: Optional[str] = None
+    slug: Optional[str] = None
+    admin_full_name: Optional[str] = None
+    admin_password: Optional[str] = Field(default=None, min_length=8)
+
+
+class InstitutionApprovalRequest(BaseModel):
+    status: str  # ACTIVE | SUSPENDED
+    reason: Optional[str] = None
+
+
+class InstitutionSettingsUpdateRequest(BaseModel):
+    academic_year: Optional[str] = None
+    timezone: Optional[str] = None
+    primary_color: Optional[str] = None
+    accent_color: Optional[str] = None
+    min_attendance_threshold: Optional[int] = Field(default=None, ge=0, le=100)
+    default_session_duration_minutes: Optional[int] = Field(default=None, ge=1, le=120)
+    require_presence_code: Optional[bool] = None
+    allow_faculty_device_reset: Optional[bool] = None
+    logo_url: Optional[str] = None
+
+
+class InviteCreateRequest(BaseModel):
+    email: ValidatedEmail
+    full_name: Optional[str] = None
+    role: str  # INSTITUTION_ADMIN | FACULTY | STUDENT
+    expires_hours: int = Field(default=72, ge=1, le=720)
+    metadata: Optional[Dict[str, Any]] = None
+
+
+class ManualAccountCreateRequest(BaseModel):
+    email: ValidatedEmail
+    full_name: str = Field(..., min_length=2, max_length=255)
+    role: str  # INSTITUTION_ADMIN | FACULTY | STUDENT
+    # Student fields
+    enrollment_no: Optional[str] = None
+    roll_no: Optional[str] = None
+    class_id: Optional[int] = None
+    semester: Optional[str] = None
+    branch: Optional[str] = None
+    # Faculty fields
+    employee_code: Optional[str] = None
+    department: Optional[str] = None
+    abbreviation: Optional[str] = None
+
+
+class InviteAcceptRequest(BaseModel):
+    token: str
+    full_name: Optional[str] = None
+    password: Optional[str] = Field(default=None, min_length=8)
+
+
+class MembershipRoleUpdateRequest(BaseModel):
+    role: str  # INSTITUTION_ADMIN | FACULTY | STUDENT
+
+
+# --- Academic Management Schemas ---
+class ClassCreateRequest(BaseModel):
+    name: str
+    code: str
+    department: Optional[str] = None
+    semester: str
+    room_no: str
+    academic_year: str = "2026-27"
+    term_start: datetime.date
+    term_end: datetime.date
+
+
+class SubjectCreateRequest(BaseModel):
+    code: str
+    name: str
+    credits: int = 3
+    subject_type: str = "THEORY"
+
+
+class TimetableCreateRequest(BaseModel):
+    class_id: int
+    subject_id: int
+    faculty_id: int
+    day_of_week: int = Field(..., ge=0, le=6)
+    start_time: str  # HH:MM
+    end_time: str  # HH:MM
+    room: str
+    effective_from: datetime.date
+    effective_until: datetime.date
+
 
 # --- Timetable & Lecture Schemas ---
 class TimetableEntryResponse(BaseModel):
@@ -55,12 +218,14 @@ class TimetableEntryResponse(BaseModel):
     faculty_abbrev: Optional[str] = None
     subject_type: str
 
+
 class LectureConfirmRequest(BaseModel):
     status: str  # CONFIRMED, CANCELLED, RESCHEDULED
     cancel_reason: Optional[str] = None
     rescheduled_date: Optional[str] = None  # YYYY-MM-DD
-    rescheduled_start: Optional[str] = None # HH:MM
-    rescheduled_end: Optional[str] = None   # HH:MM
+    rescheduled_start: Optional[str] = None  # HH:MM
+    rescheduled_end: Optional[str] = None    # HH:MM
+
 
 class ScheduledLectureResponse(BaseModel):
     id: int
@@ -83,10 +248,12 @@ class ScheduledLectureResponse(BaseModel):
     opened_at: Optional[str] = None
     duration_minutes: Optional[int] = None
 
+
 # --- Trusted Device Schemas ---
 class DeviceRegisterRequest(BaseModel):
     device_token: Optional[str] = None
     user_agent: Optional[str] = None
+
 
 class DeviceRegisterResponse(BaseModel):
     status: str
@@ -96,6 +263,7 @@ class DeviceRegisterResponse(BaseModel):
     student_id: int
     registered_at: str
 
+
 class DeviceStatusResponse(BaseModel):
     has_trusted_device: bool
     status: str
@@ -104,9 +272,11 @@ class DeviceStatusResponse(BaseModel):
     is_current_device_trusted: bool = False
     message: Optional[str] = None
 
+
 class DeviceResetRequest(BaseModel):
     student_id: int
     reason: str
+
 
 class DeviceResetResponse(BaseModel):
     status: str
@@ -115,9 +285,11 @@ class DeviceResetResponse(BaseModel):
     revoked_count: int
     reset_at: str
 
+
 # --- Attendance Session & Record Schemas ---
 class StartAttendanceRequest(BaseModel):
-    duration_minutes: int = 5
+    duration_minutes: int = Field(default=5, ge=1, le=180)
+
 
 class AttendanceSessionResponse(BaseModel):
     id: int
@@ -133,11 +305,13 @@ class AttendanceSessionResponse(BaseModel):
     presence_code_expires_at: Optional[str] = None
     presence_challenge_required: Optional[bool] = True
 
+
 class MarkAttendanceRequest(BaseModel):
     session_token: str
     device_token: Optional[str] = None
     device_secret: Optional[str] = None
     presence_code: Optional[str] = None
+
 
 class AttendanceRecordResponse(BaseModel):
     id: int
@@ -149,10 +323,12 @@ class AttendanceRecordResponse(BaseModel):
     source: Optional[str] = None
     device_status: Optional[str] = None
 
+
 class EditAttendanceRequest(BaseModel):
     student_id: int
     status: str  # PRESENT or ABSENT
     remarks: Optional[str] = None
+
 
 # --- Reports & Analytics Schemas ---
 class StudentAttendanceSummary(BaseModel):
@@ -164,12 +340,14 @@ class StudentAttendanceSummary(BaseModel):
     total_conducted: int
     percentage: float
 
+
 class OverallStudentDashboard(BaseModel):
     student: StudentResponse
     overall_percentage: float
     total_conducted: int
     total_present: int
     subject_summaries: List[StudentAttendanceSummary]
+
 
 class AdminDashboardSummary(BaseModel):
     class_name: str
@@ -181,6 +359,7 @@ class AdminDashboardSummary(BaseModel):
     today_lectures_count: int
     conducted_lectures_count: int
 
+
 class AuditLogResponse(BaseModel):
     id: int
     user_name: Optional[str] = None
@@ -190,5 +369,6 @@ class AuditLogResponse(BaseModel):
     details: Optional[str] = None
     ip_address: Optional[str] = None
     timestamp: str
+
 
 UserResponse.model_rebuild()

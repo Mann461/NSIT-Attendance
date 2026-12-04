@@ -1,81 +1,68 @@
 import os
+import traceback
 from typing import Optional
+from contextlib import asynccontextmanager
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Query, status, Request, Depends
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from sqlalchemy import text
 from sqlalchemy.orm import Session
-from contextlib import asynccontextmanager
 
 from app.config import settings
-from app.database import engine, Base, SessionLocal, get_db
+from app.database import engine, SessionLocal, get_db, set_tenant_context, clear_tenant_context
 from app.api.v1.router import api_router
 from app.services.seed_service import seed_database
 from app.websocket.manager import ws_manager
 from app.auth.security import decode_access_token
-from app.models.schema import User, UserRole, AttendanceSession
+from app.models.schema import (
+    User, UserSession, AttendanceSession,
+    Institution, InstitutionStatus, InstitutionMembership, MembershipRole, MembershipStatus,
+)
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    print(">> SmartAttend initializing database...", flush=True)
-    try:
-        Base.metadata.create_all(bind=engine)
-        print(">> Database tables verified.", flush=True)
+    print(">> SmartAttend SaaS API starting...", flush=True)
+    # Only seed demo data in development when explicitly enabled (never run create_all or destructive purges in production)
+    if settings.ENVIRONMENT != "production" and os.getenv("ENABLE_DEMO_SEED", "false").lower() == "true":
         db = SessionLocal()
         try:
             seed_database(db)
-            print(">> Database seeding verified.", flush=True)
-
-            # Purge any legacy sample/mock lectures from active database
-            import datetime
-            from app.models.schema import ScheduledLecture, AttendanceSession, AttendanceRecord
-            old_lecs = db.query(ScheduledLecture).filter(ScheduledLecture.date < datetime.date(2026, 10, 1)).all()
-            if old_lecs:
-                old_ids = [l.id for l in old_lecs]
-                old_sess = db.query(AttendanceSession).filter(AttendanceSession.scheduled_lecture_id.in_(old_ids)).all()
-                old_sess_ids = [s.id for s in old_sess]
-                if old_sess_ids:
-                    db.query(AttendanceRecord).filter(AttendanceRecord.session_id.in_(old_sess_ids)).delete(synchronize_session=False)
-                    db.query(AttendanceSession).filter(AttendanceSession.id.in_(old_sess_ids)).delete(synchronize_session=False)
-                db.query(ScheduledLecture).filter(ScheduledLecture.id.in_(old_ids)).delete(synchronize_session=False)
-                db.commit()
-                print(f">> Purged {len(old_ids)} past sample lectures from active database.", flush=True)
         except Exception as seed_err:
-            print(f">> Startup warning during database seeding or purge: {seed_err}", flush=True)
+            print(f">> Startup warning during demo seeding: {seed_err}", flush=True)
         finally:
             db.close()
-    except Exception as db_err:
-        print(f">> Startup warning during database initialization: {db_err}", flush=True)
     print(">> SmartAttend startup complete. Ready to serve requests.", flush=True)
     yield
     print(">> SmartAttend shutting down.", flush=True)
 
-from fastapi.responses import JSONResponse
-import traceback
 
 app = FastAPI(
     title=settings.PROJECT_NAME,
     version=settings.VERSION,
-    openapi_url=f"{settings.API_V1_STR}/openapi.json",
-    lifespan=lifespan
+    openapi_url=f"{settings.API_V1_STR}/openapi.json" if settings.ENVIRONMENT != "production" else None,
+    lifespan=lifespan,
 )
 
-# Global error handler ensuring CORS headers are always present
+
 @app.exception_handler(Exception)
 async def global_exception_handler(request: Request, exc: Exception):
     err_trace = "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))
     print(f">> Unhandled exception at {request.url.path}: {err_trace}", flush=True)
-    origin = request.headers.get("origin", "*")
-    return JSONResponse(
-        status_code=500,
-        content={"detail": "Database error or server exception", "error": str(exc)},
-        headers={
+    origin = request.headers.get("origin")
+    headers = {}
+    if origin and origin in settings.CORS_ORIGINS:
+        headers = {
             "Access-Control-Allow-Origin": origin,
             "Access-Control-Allow-Credentials": "true",
-            "Access-Control-Allow-Methods": "*",
-            "Access-Control-Allow-Headers": "*",
         }
+    return JSONResponse(
+        status_code=500,
+        content={"detail": "Internal server error"},
+        headers=headers,
     )
 
-# FIX 11: Security Headers Middleware
+
 @app.middleware("http")
 async def add_security_headers(request: Request, call_next):
     response = await call_next(request)
@@ -85,18 +72,23 @@ async def add_security_headers(request: Request, call_next):
     response.headers["Permissions-Policy"] = "camera=(self)"
     return response
 
-# FIX 7: Explicit CORS restriction
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.CORS_ORIGINS,
-    allow_origin_regex=r"https://.*\.netlify\.app|http://localhost:\d+|http://127\.0\.0\.1:\d+",
+    allow_origin_regex=(
+        r"http://localhost:\d+|http://127\.0\.0\.1:\d+"
+        if settings.ENVIRONMENT != "production"
+        else None
+    ),
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "X-Institution-Id", "X-Device-Token", "X-Device-Secret", "X-Presence-Code"],
     expose_headers=["Content-Disposition"],
 )
 
 app.include_router(api_router, prefix=settings.API_V1_STR)
+
 
 @app.api_route("/", methods=["GET", "HEAD"])
 def root():
@@ -104,73 +96,116 @@ def root():
         "status": "online",
         "app": settings.PROJECT_NAME,
         "version": settings.VERSION,
-        "docs": "/docs"
     }
+
 
 @app.get("/health")
 def health(db: Session = Depends(get_db)):
-    from sqlalchemy import text
     try:
         db.execute(text("SELECT 1"))
-        user_count = db.query(User).count()
         return {
             "status": "healthy",
             "database": "connected",
             "database_type": settings.DATABASE_URL.split("://")[0],
-            "users_count": user_count
         }
-    except Exception as e:
-        return {
-            "status": "unhealthy",
-            "database": "error",
-            "error": str(e),
-            "database_type": settings.DATABASE_URL.split("://")[0]
-        }
+    except Exception:
+        return JSONResponse(
+            status_code=503,
+            content={"status": "unhealthy", "database": "unavailable"},
+        )
 
-# FIX 1: Secure WebSocket Endpoint with JWT & Role Verification
+
 @app.websocket("/ws/attendance/{session_id}")
 async def websocket_endpoint(
     websocket: WebSocket,
     session_id: int,
-    token: Optional[str] = Query(None)
+    token: Optional[str] = Query(None),
 ):
-    # Extract token from query param, cookies, or headers
-    auth_token = token or websocket.cookies.get("smartattend_session")
+    auth_token = websocket.cookies.get("smartattend_session")
     if not auth_token:
         auth_header = websocket.headers.get("Authorization")
         if auth_header and auth_header.startswith("Bearer "):
-            auth_token = auth_header.split(" ")[1]
+            auth_token = auth_header.split(" ", 1)[1].strip()
+    if not auth_token and token:
+        auth_token = token
 
     if not auth_token:
         await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason="Authentication required")
         return
 
     payload = decode_access_token(auth_token)
-    if not payload or "sub" not in payload:
+    if not payload or "sub" not in payload or payload.get("scope") == "select_institution":
         await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason="Invalid or expired token")
         return
 
     db = SessionLocal()
+    inst_id: Optional[int] = None
     try:
+        jti = payload.get("jti")
+        if jti:
+            revoked = db.query(UserSession).filter(UserSession.jti == jti, UserSession.revoked_at.isnot(None)).first()
+            if revoked:
+                await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason="Session revoked")
+                return
+
         user_id = int(payload["sub"])
         user = db.query(User).filter(User.id == user_id, User.is_active == True).first()
         if not user:
             await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason="User not found")
             return
 
-        if user.role not in [UserRole.FACULTY.value, UserRole.ADMIN.value]:
+        token_inst_id = payload.get("institution_id")
+        if token_inst_id is None:
+            active_ms = (
+                db.query(InstitutionMembership)
+                .join(Institution, Institution.id == InstitutionMembership.institution_id)
+                .filter(
+                    InstitutionMembership.user_id == user.id,
+                    InstitutionMembership.status == MembershipStatus.ACTIVE.value,
+                    Institution.status == InstitutionStatus.ACTIVE.value,
+                )
+                .all()
+            )
+            if len(active_ms) != 1:
+                await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason="Institution context required")
+                return
+            inst_id = active_ms[0].institution_id
+        else:
+            inst_id = int(token_inst_id)
+
+        inst = db.query(Institution).filter(
+            Institution.id == inst_id,
+            Institution.status == InstitutionStatus.ACTIVE.value,
+        ).first()
+        if not inst:
+            await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason="Institution inactive")
+            return
+
+        membership = db.query(InstitutionMembership).filter(
+            InstitutionMembership.user_id == user.id,
+            InstitutionMembership.institution_id == inst_id,
+            InstitutionMembership.status == MembershipStatus.ACTIVE.value,
+        ).first()
+        if not membership or membership.role not in (
+            MembershipRole.FACULTY.value,
+            MembershipRole.INSTITUTION_ADMIN.value,
+        ):
             await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason="Only faculty/admin authorized to monitor session")
             return
 
-        session = db.query(AttendanceSession).filter(AttendanceSession.id == session_id).first()
+        set_tenant_context(db, inst_id, is_platform_admin=False)
+        session = db.query(AttendanceSession).filter(
+            AttendanceSession.id == session_id,
+            AttendanceSession.institution_id == inst_id,
+        ).first()
         if not session:
-            await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason="Session not found")
+            await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason="Session not found in institution")
             return
     finally:
+        clear_tenant_context(db)
         db.close()
 
-    # User is authenticated and authorized; accept connection
-    await ws_manager.connect(websocket, session_id)
+    await ws_manager.connect(websocket, session_id, institution_id=inst_id)
     try:
         while True:
             await websocket.receive_text()

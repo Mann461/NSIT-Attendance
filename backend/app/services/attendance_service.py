@@ -18,6 +18,7 @@ from app.websocket.manager import ws_manager
 async def confirm_lecture(
     db: Session,
     lecture_id: int,
+    institution_id: int,
     status_str: str,
     cancel_reason: str = None,
     rescheduled_date_str: str = None,
@@ -25,7 +26,10 @@ async def confirm_lecture(
     rescheduled_end_str: str = None,
     user_id: int = None
 ):
-    lecture = db.query(ScheduledLecture).filter(ScheduledLecture.id == lecture_id).first()
+    lecture = db.query(ScheduledLecture).filter(
+        ScheduledLecture.id == lecture_id,
+        ScheduledLecture.institution_id == institution_id,
+    ).first()
     if not lecture:
         raise HTTPException(status_code=404, detail="Scheduled lecture not found")
 
@@ -59,8 +63,17 @@ async def confirm_lecture(
     db.refresh(lecture)
     return lecture
 
-async def start_attendance_session(db: Session, lecture_id: int, duration_minutes: int = 5, user_id: int = None):
-    lecture = db.query(ScheduledLecture).filter(ScheduledLecture.id == lecture_id).first()
+async def start_attendance_session(
+    db: Session,
+    lecture_id: int,
+    institution_id: int,
+    duration_minutes: int = 5,
+    user_id: int = None,
+):
+    lecture = db.query(ScheduledLecture).filter(
+        ScheduledLecture.id == lecture_id,
+        ScheduledLecture.institution_id == institution_id,
+    ).first()
     if not lecture:
         raise HTTPException(status_code=404, detail="Scheduled lecture not found")
 
@@ -111,8 +124,16 @@ async def start_attendance_session(db: Session, lecture_id: int, duration_minute
     db.refresh(lecture)
     return session
 
-async def rotate_session_presence_code(db: Session, session_id: int, user_id: int = None):
-    session = db.query(AttendanceSession).filter(AttendanceSession.id == session_id).first()
+async def rotate_session_presence_code(
+    db: Session,
+    session_id: int,
+    institution_id: int,
+    user_id: int = None,
+):
+    session = db.query(AttendanceSession).filter(
+        AttendanceSession.id == session_id,
+        AttendanceSession.institution_id == institution_id,
+    ).first()
     if not session:
         raise HTTPException(status_code=404, detail="Attendance session not found")
     if session.status != SessionStatus.ACTIVE.value:
@@ -141,8 +162,16 @@ async def rotate_session_presence_code(db: Session, session_id: int, user_id: in
     })
     return session
 
-async def close_attendance_session(db: Session, session_id: int, user_id: int = None):
-    session = db.query(AttendanceSession).filter(AttendanceSession.id == session_id).first()
+async def close_attendance_session(
+    db: Session,
+    session_id: int,
+    institution_id: int,
+    user_id: int = None,
+):
+    session = db.query(AttendanceSession).filter(
+        AttendanceSession.id == session_id,
+        AttendanceSession.institution_id == institution_id,
+    ).first()
     if not session:
         raise HTTPException(status_code=404, detail="Attendance session not found")
 
@@ -194,6 +223,7 @@ async def mark_student_attendance(
     db: Session,
     session_token: str,
     student_user_id: int,
+    institution_id: int,
     device_token: str = None,
     device_secret: str = None,
     presence_code: str = None,
@@ -205,9 +235,15 @@ async def mark_student_attendance(
         session_id = verify_rotating_qr_token(session_token)
         if not session_id:
             raise HTTPException(status_code=400, detail="Rotating QR token has expired or is invalid.")
-        session = db.query(AttendanceSession).filter(AttendanceSession.id == session_id).first()
+        session = db.query(AttendanceSession).filter(
+            AttendanceSession.id == session_id,
+            AttendanceSession.institution_id == institution_id,
+        ).first()
     else:
-        session = db.query(AttendanceSession).filter(AttendanceSession.token == session_token).first()
+        session = db.query(AttendanceSession).filter(
+            AttendanceSession.token == session_token,
+            AttendanceSession.institution_id == institution_id,
+        ).first()
 
     if not session:
         raise HTTPException(status_code=404, detail="Invalid or expired attendance session token.")
@@ -224,8 +260,11 @@ async def mark_student_attendance(
         db.commit()
         raise HTTPException(status_code=400, detail="This attendance session has expired.")
 
-    # Fetch student profile
-    student = db.query(Student).filter(Student.user_id == student_user_id).first()
+    # Fetch student profile scoped to active institution
+    student = db.query(Student).filter(
+        Student.user_id == student_user_id,
+        Student.institution_id == institution_id,
+    ).first()
     if not student:
         raise HTTPException(status_code=403, detail="Only registered students can mark attendance.")
 
@@ -475,14 +514,25 @@ async def mark_student_attendance(
 async def edit_student_attendance(
     db: Session,
     session_id: int,
+    institution_id: int,
     student_id: int,
     new_status: str,
     remarks: str = None,
     faculty_user_id: int = None
 ):
-    session = db.query(AttendanceSession).filter(AttendanceSession.id == session_id).first()
+    session = db.query(AttendanceSession).filter(
+        AttendanceSession.id == session_id,
+        AttendanceSession.institution_id == institution_id,
+    ).first()
     if not session:
         raise HTTPException(status_code=404, detail="Session not found")
+
+    student_obj = db.query(Student).filter(
+        Student.id == student_id,
+        Student.institution_id == institution_id,
+    ).first()
+    if not student_obj:
+        raise HTTPException(status_code=404, detail="Student not found in this institution")
 
     record = db.query(AttendanceRecord).filter(
         AttendanceRecord.session_id == session_id,

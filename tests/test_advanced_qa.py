@@ -37,7 +37,7 @@ def test_attendance_calculation_edge_cases():
 def test_database_admin_dashboard_eval():
     db = SessionLocal()
     try:
-        admin_summary = get_admin_dashboard_summary(db, class_id=1)
+        admin_summary = get_admin_dashboard_summary(db, institution_id=1, class_id=1)
         assert admin_summary["total_students"] == 33
         assert "overall_class_attendance" in admin_summary
         assert "low_attendance_students" in admin_summary
@@ -133,7 +133,7 @@ def test_excel_generation_all_subjects():
     db = SessionLocal()
     try:
         for subj_id in range(1, 7):
-            excel_bytes = generate_excel_attendance_sheet(db, class_id=1, subject_id=subj_id)
+            excel_bytes = generate_excel_attendance_sheet(db, institution_id=1, class_id=1, subject_id=subj_id)
             assert len(excel_bytes) > 5000, f"Subject {subj_id} excel export failed or empty"
             # Verify magic bytes for zip/xlsx
             assert excel_bytes[:4] == b"PK\x03\x04", "File is not a valid zip/xlsx archive"
@@ -183,6 +183,11 @@ def test_burst_concurrent_load():
         # Clear existing devices for these students to allow fresh enrollment in test
         from app.models.schema import Device, DeviceResetLog
         student_ids = [s.id for s in students]
+        dev_ids = [d.id for d in db.query(Device.id).filter(Device.student_id.in_(student_ids)).all()]
+        if dev_ids:
+            db.query(AttendanceRecord).filter(AttendanceRecord.device_id.in_(dev_ids)).update(
+                {AttendanceRecord.device_id: None}, synchronize_session=False
+            )
         db.query(DeviceResetLog).filter(DeviceResetLog.student_id.in_(student_ids)).delete(synchronize_session=False)
         db.query(Device).filter(Device.student_id.in_(student_ids)).delete(synchronize_session=False)
         db.commit()

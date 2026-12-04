@@ -1,46 +1,70 @@
 import datetime
+from typing import Optional
 from sqlalchemy.orm import Session
-from app.models.schema import TimetableEntry, ScheduledLecture, LectureStatus, AttendanceSession, SessionStatus, Subject, Faculty, User, Class
+from app.models.schema import (
+    TimetableEntry, ScheduledLecture, LectureStatus, Class, Faculty,
+)
 
-def get_today_schedule(db: Session, target_date: datetime.date, class_id: int = 1):
+
+def get_today_schedule(
+    db: Session,
+    target_date: datetime.date,
+    institution_id: int,
+    class_id: Optional[int] = None,
+    faculty_id: Optional[int] = None,
+):
     """
-    Retrieves or creates scheduled lecture instances for the target_date
-    based on the configured timetable entries.
+    Retrieves or creates scheduled lecture instances for target_date
+    scoped strictly to institution_id (and optionally class_id or faculty_id).
     """
-    day_of_week = target_date.weekday()  # 0 = Monday, ..., 4 = Friday
-    
-    # Fetch timetable entries for this day of week
-    entries = db.query(TimetableEntry).filter(
-        TimetableEntry.class_id == class_id,
+    day_of_week = target_date.weekday()
+
+    query = db.query(TimetableEntry).filter(
+        TimetableEntry.institution_id == institution_id,
         TimetableEntry.day_of_week == day_of_week,
         TimetableEntry.effective_from <= target_date,
-        TimetableEntry.effective_until >= target_date
-    ).order_by(TimetableEntry.start_time).all()
+        TimetableEntry.effective_until >= target_date,
+    )
+
+    if class_id is not None:
+        query = query.filter(TimetableEntry.class_id == class_id)
+    elif faculty_id is not None:
+        # When faculty has no class_id filter, show all classes in institution (is_mine highlights theirs)
+        pass
+    else:
+        first_cls = (
+            db.query(Class)
+            .filter(Class.institution_id == institution_id)
+            .order_by(Class.id.asc())
+            .first()
+        )
+        if first_cls:
+            query = query.filter(TimetableEntry.class_id == first_cls.id)
+
+    entries = query.order_by(TimetableEntry.start_time).all()
 
     result = []
     for entry in entries:
-        # Check if scheduled lecture already exists for this date and timetable entry
         lecture = db.query(ScheduledLecture).filter(
+            ScheduledLecture.institution_id == institution_id,
             ScheduledLecture.timetable_id == entry.id,
-            ScheduledLecture.date == target_date
+            ScheduledLecture.date == target_date,
         ).first()
 
         if not lecture:
-            # Create a new SCHEDULED lecture instance
             lecture = ScheduledLecture(
-                institution_id=entry.institution_id,
+                institution_id=institution_id,
                 timetable_id=entry.id,
                 date=target_date,
                 scheduled_start=entry.start_time,
                 scheduled_end=entry.end_time,
                 lecture_number=1,
-                status=LectureStatus.SCHEDULED.value
+                status=LectureStatus.SCHEDULED.value,
             )
             db.add(lecture)
             db.commit()
             db.refresh(lecture)
 
-        # Get active session token if any
         active_token = None
         session_stat = None
         opened_at_str = None
@@ -48,11 +72,18 @@ def get_today_schedule(db: Session, target_date: datetime.date, class_id: int = 
         if lecture.attendance_session:
             active_token = lecture.attendance_session.token
             session_stat = lecture.attendance_session.status
-            opened_at_str = lecture.attendance_session.opened_at.isoformat() if lecture.attendance_session.opened_at else None
+            opened_at_str = (
+                lecture.attendance_session.opened_at.isoformat()
+                if lecture.attendance_session.opened_at
+                else None
+            )
             duration_mins = lecture.attendance_session.duration_minutes
 
         result.append({
             "id": lecture.id,
+            "institution_id": institution_id,
+            "class_id": entry.class_id,
+            "class_name": entry.class_obj.name if entry.class_obj else "",
             "timetable_id": entry.id,
             "date": lecture.date.isoformat(),
             "scheduled_start": lecture.scheduled_start.strftime("%H:%M"),
@@ -71,7 +102,8 @@ def get_today_schedule(db: Session, target_date: datetime.date, class_id: int = 
             "active_session_token": active_token,
             "session_status": session_stat,
             "opened_at": opened_at_str,
-            "duration_minutes": duration_mins
+            "duration_minutes": duration_mins,
+            "is_mine": (faculty_id is not None and entry.faculty_id == faculty_id),
         })
 
     return result

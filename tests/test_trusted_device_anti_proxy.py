@@ -29,6 +29,16 @@ from app.services.rate_limiter import attendance_rate_limiter
 
 client = TestClient(app)
 
+def _clear_student_devices(db, student_id: int):
+    dev_ids = [d.id for d in db.query(Device.id).filter(Device.student_id == student_id).all()]
+    if dev_ids:
+        db.query(AttendanceRecord).filter(AttendanceRecord.device_id.in_(dev_ids)).update(
+            {AttendanceRecord.device_id: None}, synchronize_session=False
+        )
+    db.query(DeviceResetLog).filter(DeviceResetLog.student_id == student_id).delete(synchronize_session=False)
+    db.query(Device).filter(Device.student_id == student_id).delete(synchronize_session=False)
+
+
 # Helper to authenticate user
 def get_user_headers(email_or_enrollment: str, password: str = "Student@123") -> dict:
     resp = client.post("/api/v1/auth/login", json={
@@ -101,8 +111,7 @@ def test_first_legitimate_device_enrollment_succeeds():
         student = db.query(Student).filter(Student.roll_no == "001").first()
         assert student is not None
         # Clean existing devices for test isolation
-        db.query(DeviceResetLog).filter(DeviceResetLog.student_id == student.id).delete()
-        db.query(Device).filter(Device.student_id == student.id).delete()
+        _clear_student_devices(db, student.id)
         db.commit()
 
         u = student.user
@@ -167,8 +176,7 @@ def test_different_student_cannot_reuse_already_bound_device():
         # Student 2
         student2 = db.query(Student).filter(Student.roll_no == "002").first()
         # Clean any device for student 2 first
-        db.query(DeviceResetLog).filter(DeviceResetLog.student_id == student2.id).delete()
-        db.query(Device).filter(Device.student_id == student2.id).delete()
+        _clear_student_devices(db, student2.id)
         db.commit()
 
         u2 = student2.user
@@ -242,8 +250,7 @@ def test_revoked_phone_cannot_mark_attendance():
     db = SessionLocal()
     try:
         student3 = db.query(Student).filter(Student.roll_no == "003").first()
-        db.query(DeviceResetLog).filter(DeviceResetLog.student_id == student3.id).delete()
-        db.query(Device).filter(Device.student_id == student3.id).delete()
+        _clear_student_devices(db, student3.id)
         db.commit()
 
         # Create a revoked device
@@ -281,8 +288,7 @@ def test_concurrent_first_time_enrollment_results_in_only_one_active_device():
     db = SessionLocal()
     try:
         student = db.query(Student).filter(Student.roll_no == "004").first()
-        db.query(DeviceResetLog).filter(DeviceResetLog.student_id == student.id).delete()
-        db.query(Device).filter(Device.student_id == student.id).delete()
+        _clear_student_devices(db, student.id)
         db.commit()
 
         headers = get_user_headers(student.user.email, "Student@123")
@@ -321,8 +327,7 @@ def test_student_a_marks_attendance_on_trusted_phone():
     db = SessionLocal()
     try:
         studentA = db.query(Student).filter(Student.roll_no == "005").first()
-        db.query(DeviceResetLog).filter(DeviceResetLog.student_id == studentA.id).delete()
-        db.query(Device).filter(Device.student_id == studentA.id).delete()
+        _clear_student_devices(db, studentA.id)
         db.commit()
 
         headersA = get_user_headers(studentA.user.email, "Student@123")
@@ -382,8 +387,7 @@ def test_student_b_logging_in_on_student_a_phone_cannot_mark_attendance():
 
         studentB = db.query(Student).filter(Student.roll_no == "006").first()
         # Ensure Student B has their own registered device
-        db.query(DeviceResetLog).filter(DeviceResetLog.student_id == studentB.id).delete()
-        db.query(Device).filter(Device.student_id == studentB.id).delete()
+        _clear_student_devices(db, studentB.id)
         db.commit()
 
         headersB = get_user_headers(studentB.user.email, "Student@123")
@@ -540,8 +544,7 @@ def test_authorized_faculty_reset_succeeds_and_creates_audit_log():
     db = SessionLocal()
     try:
         student = db.query(Student).filter(Student.roll_no == "008").first()
-        db.query(DeviceResetLog).filter(DeviceResetLog.student_id == student.id).delete()
-        db.query(Device).filter(Device.student_id == student.id).delete()
+        _clear_student_devices(db, student.id)
         db.commit()
 
         headers_stu = get_user_headers(student.user.email, "Student@123")
@@ -636,8 +639,7 @@ def test_valid_rotating_qr_token_accepted():
     db = SessionLocal()
     try:
         student = db.query(Student).filter(Student.roll_no == "009").first()
-        db.query(DeviceResetLog).filter(DeviceResetLog.student_id == student.id).delete()
-        db.query(Device).filter(Device.student_id == student.id).delete()
+        _clear_student_devices(db, student.id)
         db.commit()
 
         headers = get_user_headers(student.user.email, "Student@123")
@@ -774,8 +776,7 @@ def test_duplicate_attendance_submission_is_idempotent():
         sess = create_active_lecture_session(db)
 
         # Clear existing device for clean test isolation
-        db.query(DeviceResetLog).filter(DeviceResetLog.student_id == student.id).delete()
-        db.query(Device).filter(Device.student_id == student.id).delete()
+        _clear_student_devices(db, student.id)
         db.commit()
 
         dev_token = f"phone_dup_{secrets.token_hex(8)}"
@@ -858,8 +859,7 @@ def test_database_constraint_prevents_multiple_active_devices_per_student():
     db = SessionLocal()
     try:
         student = db.query(Student).filter(Student.roll_no == "010").first()
-        db.query(DeviceResetLog).filter(DeviceResetLog.student_id == student.id).delete()
-        db.query(Device).filter(Device.student_id == student.id).delete()
+        _clear_student_devices(db, student.id)
         db.commit()
 
         # Add first ACTIVE device
@@ -913,8 +913,7 @@ def test_legacy_unclaimed_devices_cannot_mark_attendance():
     db = SessionLocal()
     try:
         student = db.query(Student).filter(Student.roll_no == "011").first()
-        db.query(DeviceResetLog).filter(DeviceResetLog.student_id == student.id).delete()
-        db.query(Device).filter(Device.student_id == student.id).delete()
+        _clear_student_devices(db, student.id)
         db.commit()
 
         # Legacy device with no student_id

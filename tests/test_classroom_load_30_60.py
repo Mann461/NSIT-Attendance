@@ -13,7 +13,8 @@ from app.main import app
 from app.database import SessionLocal, utc_now
 from app.models.schema import (
     User, Student, AttendanceSession, AttendanceRecord, ScheduledLecture,
-    TimetableEntry, Class, UserRole, SessionStatus, LectureStatus
+    TimetableEntry, Class, UserRole, SessionStatus, LectureStatus,
+    InstitutionMembership, MembershipRole, MembershipStatus,
 )
 from app.auth.security import create_access_token, hash_password
 from app.services.rate_limiter import attendance_rate_limiter
@@ -52,6 +53,14 @@ def ensure_60_students_in_db():
                         class_id=1
                     )
                     db.add(st)
+                    m = InstitutionMembership(
+                        user_id=u.id,
+                        institution_id=class_1.institution_id if class_1 else 1,
+                        role=MembershipRole.STUDENT.value,
+                        status=MembershipStatus.ACTIVE.value,
+                        is_default=True,
+                    )
+                    db.add(m)
             db.commit()
     finally:
         db.close()
@@ -105,10 +114,15 @@ def calculate_percentiles(latencies):
 
 def run_burst_test(session_id, session_token, student_count, target_duration_sec, workers=15, presence_code="1234"):
     db = SessionLocal()
-    from app.models.schema import Device, DeviceResetLog, DeviceStatus
+    from app.models.schema import Device, DeviceResetLog, DeviceStatus, AuditLog, UserSession
     from app.auth.security import hash_device_secret
     students = db.query(Student).filter(Student.class_id == 1).limit(student_count).all()
     student_ids = [s.id for s in students]
+    dev_ids = [d.id for d in db.query(Device.id).filter(Device.student_id.in_(student_ids)).all()]
+    if dev_ids:
+        db.query(AttendanceRecord).filter(AttendanceRecord.device_id.in_(dev_ids)).update(
+            {AttendanceRecord.device_id: None}, synchronize_session=False
+        )
     db.query(DeviceResetLog).filter(DeviceResetLog.student_id.in_(student_ids)).delete(synchronize_session=False)
     db.query(Device).filter(Device.student_id.in_(student_ids)).delete(synchronize_session=False)
     db.commit()
@@ -217,18 +231,27 @@ def run_burst_test(session_id, session_token, student_count, target_duration_sec
 def cleanup_load_students():
     db = SessionLocal()
     try:
-        from app.models.schema import Device, DeviceResetLog
+        from app.models.schema import Device, DeviceResetLog, AuditLog, UserSession
         load_students = db.query(Student).filter(Student.enrollment_no.like("991943004%")).all()
         s_ids = [s.id for s in load_students]
         user_ids = [s.user_id for s in load_students]
-        db.query(DeviceResetLog).filter(DeviceResetLog.student_id.in_(s_ids)).delete(synchronize_session=False)
-        db.query(Device).filter(Device.student_id.in_(s_ids)).delete(synchronize_session=False)
-        db.query(AttendanceRecord).filter(AttendanceRecord.student_id.in_(s_ids)).delete(synchronize_session=False)
+        if s_ids:
+            dev_ids = [d.id for d in db.query(Device.id).filter(Device.student_id.in_(s_ids)).all()]
+            if dev_ids:
+                db.query(AttendanceRecord).filter(AttendanceRecord.device_id.in_(dev_ids)).update(
+                    {AttendanceRecord.device_id: None}, synchronize_session=False
+                )
+            db.query(DeviceResetLog).filter(DeviceResetLog.student_id.in_(s_ids)).delete(synchronize_session=False)
+            db.query(Device).filter(Device.student_id.in_(s_ids)).delete(synchronize_session=False)
+            db.query(AttendanceRecord).filter(AttendanceRecord.student_id.in_(s_ids)).delete(synchronize_session=False)
         for s in load_students:
             db.delete(s)
         db.commit()
-        for uid in user_ids:
-            db.query(User).filter(User.id == uid).delete()
+        if user_ids:
+            db.query(AuditLog).filter(AuditLog.user_id.in_(user_ids)).delete(synchronize_session=False)
+            db.query(UserSession).filter(UserSession.user_id.in_(user_ids)).delete(synchronize_session=False)
+            db.query(InstitutionMembership).filter(InstitutionMembership.user_id.in_(user_ids)).delete(synchronize_session=False)
+            db.query(User).filter(User.id.in_(user_ids)).delete(synchronize_session=False)
         db.commit()
     finally:
         db.close()
