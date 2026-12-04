@@ -35,7 +35,7 @@ def test_api_matrix_comprehensive(tokens):
         ("POST", "/api/v1/attendance/lecture/99999/start", {"duration_minutes": 5}, tokens["fac"], 404),
         ("GET", "/api/v1/attendance/session/1/details", None, tokens["fac"], 200),
         ("GET", "/api/v1/attendance/session/nonexistent_token/details", None, tokens["fac"], 404),
-        ("POST", "/api/v1/attendance/mark", {"session_token": "nonexistent_token"}, tokens["stu"], 404),
+        ("POST", "/api/v1/attendance/mark", {"session_token": "nonexistent_token"}, tokens["stu"], 400),
         ("POST", "/api/v1/attendance/mark", {"session_token": "test"}, tokens["fac"], 403),
         ("POST", "/api/v1/attendance/session/1/edit", {"student_id": 1, "status": "PRESENT"}, tokens["fac"], 200),
         ("POST", "/api/v1/attendance/session/1/edit", {"student_id": 1, "status": "PRESENT"}, tokens["stu"], 403),

@@ -23,26 +23,48 @@ client = TestClient(app)
 def get_or_create_active_session():
     import datetime
     from app.database import utc_now
-    from app.models.schema import ScheduledLecture, TimetableEntry
+    from app.models.schema import ScheduledLecture, TimetableEntry, SessionPresenceWindow
+    from app.auth.security import get_qr_window_info
     db = SessionLocal()
-    session = db.query(AttendanceSession).filter(AttendanceSession.status == "ACTIVE").first()
+    win = get_qr_window_info(15)
+    win_end = datetime.datetime.fromtimestamp(win["window_end"], tz=datetime.timezone.utc).replace(tzinfo=None)
+    session = (
+        db.query(AttendanceSession)
+        .join(ScheduledLecture, AttendanceSession.scheduled_lecture_id == ScheduledLecture.id)
+        .join(TimetableEntry, ScheduledLecture.timetable_id == TimetableEntry.id)
+        .filter(
+            AttendanceSession.status == "ACTIVE",
+            AttendanceSession.institution_id == 1,
+            TimetableEntry.class_id == 1,
+        )
+        .first()
+    )
     if not session:
-        session = db.query(AttendanceSession).first()
+        session = (
+            db.query(AttendanceSession)
+            .join(ScheduledLecture, AttendanceSession.scheduled_lecture_id == ScheduledLecture.id)
+            .join(TimetableEntry, ScheduledLecture.timetable_id == TimetableEntry.id)
+            .filter(
+                AttendanceSession.institution_id == 1,
+                TimetableEntry.class_id == 1,
+            )
+            .first()
+        )
         if session:
             session.status = "ACTIVE"
             session.opened_at = utc_now()
             session.duration_minutes = 60
             session.presence_code = "9999"
-            session.presence_code_expires_at = utc_now() + datetime.timedelta(minutes=60)
+            session.presence_code_expires_at = win_end
             session.presence_challenge_required = True
             db.commit()
             db.refresh(session)
         else:
-            te = db.query(TimetableEntry).first()
-            lec = db.query(ScheduledLecture).first()
+            te = db.query(TimetableEntry).filter(TimetableEntry.institution_id == 1, TimetableEntry.class_id == 1).first()
+            lec = db.query(ScheduledLecture).filter(ScheduledLecture.timetable_id == te.id).first() if te else None
             if not lec:
                 lec = ScheduledLecture(
-                    institution_id=te.institution_id if te else 1,
+                    institution_id=1,
                     timetable_id=te.id if te else 1,
                     date=datetime.date(2026, 10, 14),
                     scheduled_start=datetime.time(10, 25),
@@ -54,26 +76,47 @@ def get_or_create_active_session():
                 db.commit()
                 db.refresh(lec)
             session = AttendanceSession(
-                institution_id=lec.institution_id,
+                institution_id=1,
                 scheduled_lecture_id=lec.id,
                 token="test_active_session_token",
                 status="ACTIVE",
                 opened_at=utc_now(),
                 duration_minutes=60,
                 presence_code="9999",
-                presence_code_expires_at=utc_now() + datetime.timedelta(minutes=60),
+                presence_code_expires_at=win_end,
                 presence_challenge_required=True
             )
             db.add(session)
             db.commit()
             db.refresh(session)
     else:
+        session.opened_at = utc_now()
+        session.duration_minutes = 60
+        session.presence_challenge_required = True
         if not session.presence_code:
             session.presence_code = "9999"
-            session.presence_code_expires_at = utc_now() + datetime.timedelta(minutes=60)
-            session.presence_challenge_required = True
-            db.commit()
-            db.refresh(session)
+        session.presence_code_expires_at = win_end
+        db.commit()
+        db.refresh(session)
+
+    spw = db.query(SessionPresenceWindow).filter(
+        SessionPresenceWindow.session_id == session.id,
+        SessionPresenceWindow.window_index == win["window_index"],
+    ).first()
+    if not spw:
+        db.add(SessionPresenceWindow(
+            institution_id=session.institution_id,
+            session_id=session.id,
+            window_index=win["window_index"],
+            presence_code=session.presence_code or "9999",
+            expires_at=win_end,
+        ))
+        db.commit()
+    else:
+        session.presence_code = spw.presence_code
+        db.commit()
+    db.refresh(session)
+    db.expunge(session)
     db.close()
     return session
 
@@ -155,8 +198,8 @@ def test_jwt_secret_fail_fast(monkeypatch):
 # -------------------------------------------------------------
 def test_integrity_error_graceful_handling():
     import concurrent.futures
+    from app.auth.security import get_qr_window_info
 
-    session = get_or_create_active_session()
     db = SessionLocal()
     student = db.query(Student).filter(Student.class_id == 1).first()
     student_id = student.id
@@ -181,10 +224,16 @@ def test_integrity_error_graceful_handling():
     headers = {"Authorization": f"Bearer {token}"}
     device_token = f"dev_race_test_{student_id}"
     reg_resp = client.post("/api/v1/devices/register", json={"device_token": device_token}, headers=headers)
-    sec = reg_resp.json().get("device_secret") if reg_resp.status_code == 200 else None
+    assert reg_resp.status_code == 200, f"Register failed: {reg_resp.status_code} {reg_resp.text}"
+    sec = reg_resp.json().get("device_secret")
+
+    # Ensure session window and rotating token align in the same 15s window
+    if get_qr_window_info(15)["seconds_remaining"] < 4:
+        time.sleep(4.2)
+    session = get_or_create_active_session()
 
     payload = {
-        "session_token": session.token,
+        "session_token": generate_rotating_qr_token(session.id, window_seconds=15),
         "device_token": device_token,
         "device_secret": sec,
         "presence_code": session.presence_code
@@ -202,10 +251,11 @@ def test_integrity_error_graceful_handling():
         responses = [f.result() for f in futures]
 
     status_codes = [r.status_code for r in responses]
+    details = [(r.status_code, r.text) for r in responses]
     # ZERO HTTP 500 ERRORS!
-    assert 500 not in status_codes
+    assert 500 not in status_codes, f"Unexpected 500 in responses: {details}"
     # All responses must be HTTP 200 (either SUCCESS or ALREADY_RECORDED)
-    assert all(code == 200 for code in status_codes)
+    assert all(code == 200 for code in status_codes), f"Non-200 responses: {details}"
 
     # Verify only exactly 1 record was written in the database
     db = SessionLocal()
@@ -281,6 +331,9 @@ def test_cors_and_security_headers():
 # 6. RATE LIMITING REGRESSION
 # -------------------------------------------------------------
 def test_rate_limiting_enforcement():
+    from app.auth.security import get_qr_window_info
+    if get_qr_window_info(15)["seconds_remaining"] < 3:
+        time.sleep(3.2)
     session = get_or_create_active_session()
     db = SessionLocal()
     student = db.query(Student).first()
@@ -308,7 +361,7 @@ def test_rate_limiting_enforcement():
     reg_resp = client.post("/api/v1/devices/register", json={"device_token": device_token}, headers=headers)
     sec = reg_resp.json().get("device_secret") if reg_resp.status_code == 200 else None
     payload = {
-        "session_token": session.token,
+        "session_token": generate_rotating_qr_token(session.id, window_seconds=15),
         "device_token": device_token,
         "device_secret": sec,
         "presence_code": session.presence_code

@@ -2,6 +2,8 @@ from typing import Dict, List, Optional
 from fastapi import WebSocket
 import json
 
+from app.services.redis_service import redis_coordinator
+
 
 class ConnectionManager:
     def __init__(self):
@@ -22,7 +24,7 @@ class ConnectionManager:
             if not self.active_connections[session_id]:
                 del self.active_connections[session_id]
 
-    async def broadcast_attendance_update(
+    async def _deliver_local(
         self,
         session_id: int,
         data: dict,
@@ -32,7 +34,6 @@ class ConnectionManager:
             message = json.dumps(data)
             to_remove = []
             for connection, conn_inst_id in list(self.active_connections[session_id]):
-                # Tenant isolation check: never deliver across institutions
                 if institution_id is not None and conn_inst_id is not None and conn_inst_id != institution_id:
                     continue
                 try:
@@ -41,6 +42,20 @@ class ConnectionManager:
                     to_remove.append(connection)
             for conn in to_remove:
                 self.disconnect(conn, session_id)
+
+    async def broadcast_attendance_update(
+        self,
+        session_id: int,
+        data: dict,
+        institution_id: Optional[int] = None,
+    ):
+        published = await redis_coordinator.publish_ws_event(
+            session_id=session_id,
+            payload=data,
+            institution_id=institution_id,
+        )
+        if not published:
+            await self._deliver_local(session_id, data, institution_id=institution_id)
 
 
 ws_manager = ConnectionManager()

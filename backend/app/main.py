@@ -12,6 +12,10 @@ from app.config import settings
 from app.database import engine, SessionLocal, get_db, set_tenant_context, clear_tenant_context
 from app.api.v1.router import api_router
 from app.services.seed_service import seed_database
+from app.services.redis_service import redis_coordinator
+from app.services.rate_limiter import (
+    attendance_rate_limiter, auth_rate_limiter, invite_rate_limiter,
+)
 from app.websocket.manager import ws_manager
 from app.auth.security import decode_access_token
 from app.models.schema import (
@@ -23,6 +27,14 @@ from app.models.schema import (
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     print(">> SmartAttend SaaS API starting...", flush=True)
+    sync_redis = redis_coordinator.connect_sync()
+    if sync_redis is not None:
+        attendance_rate_limiter.attach_redis(sync_redis)
+        auth_rate_limiter.attach_redis(sync_redis)
+        invite_rate_limiter.attach_redis(sync_redis)
+        await redis_coordinator.start_pubsub_listener(ws_manager)
+        print(">> Redis rate limiting and WebSocket pub/sub active.", flush=True)
+
     # Only seed demo data in development when explicitly enabled (never run create_all or destructive purges in production)
     if settings.ENVIRONMENT != "production" and os.getenv("ENABLE_DEMO_SEED", "false").lower() == "true":
         db = SessionLocal()
@@ -34,6 +46,7 @@ async def lifespan(app: FastAPI):
             db.close()
     print(">> SmartAttend startup complete. Ready to serve requests.", flush=True)
     yield
+    await redis_coordinator.stop_pubsub_listener()
     print(">> SmartAttend shutting down.", flush=True)
 
 

@@ -51,7 +51,7 @@ def test_full_smartattend_e2e_flow():
     }, headers=fac_headers)
     assert start_resp.status_code == 200
     session_data = start_resp.json()
-    qr_token = session_data["token"]
+    qr_token = session_data["rotating_token"]
     session_id = session_data["session_id"]
 
     presence_code = session_data.get("presence_code")
@@ -72,6 +72,19 @@ def test_full_smartattend_e2e_flow():
     assert reg1.status_code == 200
     sec1 = reg1.json()["device_secret"]
 
+    # Helper to fetch live synchronized 15s QR + presence code from faculty projector endpoint
+    def _live_qr():
+        r_live = client.get(f"/api/v1/attendance/session/{session_id}/rotating-token", headers=fac_headers)
+        assert r_live.status_code == 200
+        d = r_live.json()
+        if d["seconds_remaining"] < 2:
+            import time
+            time.sleep(2.1)
+            r_live = client.get(f"/api/v1/attendance/session/{session_id}/rotating-token", headers=fac_headers)
+            d = r_live.json()
+        return d["rotating_token"], d["presence_code"]
+
+    qr_token, presence_code = _live_qr()
     mark_resp1 = client.post("/api/v1/attendance/mark", json={
         "session_token": qr_token,
         "device_token": "dev_test_device_001",
@@ -82,6 +95,7 @@ def test_full_smartattend_e2e_flow():
     assert mark_resp1.json()["status"] == "SUCCESS"
 
     # 8. Test Duplicate Student Scan (Same student scanning again)
+    qr_token, presence_code = _live_qr()
     mark_resp_dup = client.post("/api/v1/attendance/mark", json={
         "session_token": qr_token,
         "device_token": "dev_test_device_001",
@@ -100,6 +114,7 @@ def test_full_smartattend_e2e_flow():
     st2_token = st2_resp.json()["access_token"]
     st2_headers = {"Authorization": f"Bearer {st2_token}"}
 
+    qr_token, presence_code = _live_qr()
     mark_resp_proxy = client.post("/api/v1/attendance/mark", json={
         "session_token": qr_token,
         "device_token": "dev_test_device_001",
@@ -115,6 +130,7 @@ def test_full_smartattend_e2e_flow():
     assert reg2.status_code == 200
     sec2 = reg2.json()["device_secret"]
 
+    qr_token, presence_code = _live_qr()
     mark_resp2 = client.post("/api/v1/attendance/mark", json={
         "session_token": qr_token,
         "device_token": "dev_test_device_002",

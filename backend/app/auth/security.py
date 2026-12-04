@@ -161,11 +161,13 @@ def verify_rotating_qr_token_details(
     token_str: str,
     window_seconds: int = 15,
     max_skew_windows: int = 0,
+    boundary_grace_seconds: int = 3,
     now_ts: Optional[float] = None,
 ) -> Optional[Tuple[int, int]]:
     """
     Verifies a rotating QR token and returns (session_id, token_window_index) if valid.
-    Rejects expired windows, invalid signatures, and malformed tokens.
+    Enforces server-time window validity with an optional small transit grace (default 3s)
+    immediately after a 15-second window boundary, never accepting future or stale windows.
     """
     if not token_str or not token_str.startswith("rot_"):
         return None
@@ -179,8 +181,15 @@ def verify_rotating_qr_token_details(
 
         ts = float(now_ts) if now_ts is not None else time.time()
         current_window = int(ts // window_seconds)
-        if abs(current_window - token_window) > max_skew_windows:
-            return None
+
+        if token_window > current_window:
+            if (token_window - current_window) > max_skew_windows:
+                return None
+        elif token_window < current_window:
+            window_end_ts = (token_window + 1) * window_seconds
+            in_grace = (current_window - token_window == 1) and ((ts - window_end_ts) <= boundary_grace_seconds)
+            if not in_grace and (current_window - token_window) > max_skew_windows:
+                return None
 
         message = f"{session_id}:{token_window}".encode("utf-8")
         expected_sig = hmac.new(settings.SECRET_KEY.encode("utf-8"), message, hashlib.sha256).hexdigest()[:16]

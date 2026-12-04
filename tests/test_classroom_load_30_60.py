@@ -81,10 +81,15 @@ def create_fresh_test_session(duration_minutes=30):
         db.add(lec)
         db.flush()
 
+        from app.models.schema import SessionPresenceWindow
+        from app.auth.security import generate_rotating_qr_token, get_qr_window_info
         import secrets
-        from datetime import timedelta
+        from datetime import timezone
         token = f"load_tok_{secrets.token_hex(16)}"
         now = utc_now()
+        win = get_qr_window_info(15)
+        win_end = datetime.fromtimestamp(win["window_end"], tz=timezone.utc).replace(tzinfo=None)
+        next_win_end = datetime.fromtimestamp(win["window_end"] + 15, tz=timezone.utc).replace(tzinfo=None)
         sess = AttendanceSession(
             institution_id=lec.institution_id,
             scheduled_lecture_id=lec.id,
@@ -93,13 +98,30 @@ def create_fresh_test_session(duration_minutes=30):
             opened_at=now,
             duration_minutes=duration_minutes,
             presence_code="1234",
-            presence_code_expires_at=now + timedelta(minutes=duration_minutes),
+            presence_code_expires_at=win_end,
             presence_challenge_required=True
         )
         db.add(sess)
+        db.flush()
+        db.add_all([
+            SessionPresenceWindow(
+                institution_id=lec.institution_id,
+                session_id=sess.id,
+                window_index=win["window_index"],
+                presence_code="1234",
+                expires_at=win_end,
+            ),
+            SessionPresenceWindow(
+                institution_id=lec.institution_id,
+                session_id=sess.id,
+                window_index=win["window_index"] + 1,
+                presence_code="1234",
+                expires_at=next_win_end,
+            ),
+        ])
         db.commit()
         db.refresh(sess)
-        return sess.id, sess.token, sess.presence_code
+        return sess.id, generate_rotating_qr_token(sess.id, 15, now_ts=win["server_time"]), "1234"
     finally:
         db.close()
 
@@ -168,7 +190,10 @@ def run_burst_test(session_id, session_token, student_count, target_duration_sec
     def make_request(item):
         t0 = time.perf_counter()
         try:
-            resp = client.post("/api/v1/attendance/mark", json=item["payload"], headers=item["headers"])
+            from app.auth.security import generate_rotating_qr_token
+            payload = dict(item["payload"])
+            payload["session_token"] = generate_rotating_qr_token(session_id, 15)
+            resp = client.post("/api/v1/attendance/mark", json=payload, headers=item["headers"])
             latency = (time.perf_counter() - t0) * 1000.0
             return resp.status_code, latency, resp.json()
         except Exception as e:

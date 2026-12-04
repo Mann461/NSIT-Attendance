@@ -174,7 +174,7 @@ def test_burst_concurrent_load():
         db.commit()
 
         r_start = client.post(f"/api/v1/attendance/lecture/{lec.id}/start", json={"duration_minutes": 15}, headers=fac_hdr)
-        session_token = r_start.json()["token"]
+        session_token = r_start.json()["rotating_token"]
         session_id = r_start.json()["session_id"]
 
         students = db.query(Student).filter(Student.class_id == 1).all()
@@ -206,13 +206,16 @@ def test_burst_concurrent_load():
             hdr = {"Authorization": f"Bearer {token}"}
             r_reg = thread_client.post("/api/v1/devices/register", json={"device_token": device_token}, headers=hdr)
             device_secret = r_reg.json().get("device_secret") if r_reg.status_code == 200 else None
+            # Read live classroom display QR + code right at scan time (handles 15s boundary rollover cleanly)
+            r_live = thread_client.get(f"/api/v1/attendance/session/{session_id}/rotating-token", headers=fac_hdr)
+            live_data = r_live.json()
             r_mark = thread_client.post(
                 "/api/v1/attendance/mark",
                 json={
-                    "session_token": session_token,
+                    "session_token": live_data["rotating_token"],
                     "device_token": device_token,
                     "device_secret": device_secret,
-                    "presence_code": presence_code
+                    "presence_code": live_data["presence_code"]
                 },
                 headers=hdr
             )

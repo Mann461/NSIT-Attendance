@@ -18,12 +18,13 @@ from app.database import Base, SessionLocal, utc_now, engine
 from app.models.schema import (
     User, Student, Faculty, Device, DeviceStatus, DeviceResetLog,
     AttendanceSession, AttendanceRecord, ScheduledLecture, TimetableEntry,
-    Class, UserRole, SessionStatus, LectureStatus, AttendanceStatus, AttendanceSource, AuditLog
+    Class, UserRole, SessionStatus, LectureStatus, AttendanceStatus, AttendanceSource, AuditLog,
+    SessionPresenceWindow,
 )
 from app.auth.security import (
     create_access_token, hash_password, generate_device_secret,
     hash_device_secret, verify_device_secret, generate_presence_code,
-    generate_rotating_qr_token
+    generate_rotating_qr_token, get_qr_window_info
 )
 from app.services.rate_limiter import attendance_rate_limiter
 
@@ -73,6 +74,8 @@ def create_active_lecture_session(db, duration_minutes=15, presence_code="4829")
     ).first()
 
     now = utc_now()
+    win = get_qr_window_info(15)
+    win_end = datetime.fromtimestamp(win["window_end"], tz=timezone.utc).replace(tzinfo=None)
     if not sess:
         sess = AttendanceSession(
             institution_id=lec.institution_id,
@@ -82,7 +85,7 @@ def create_active_lecture_session(db, duration_minutes=15, presence_code="4829")
             opened_at=now,
             duration_minutes=duration_minutes,
             presence_code=presence_code,
-            presence_code_expires_at=now + timedelta(minutes=duration_minutes),
+            presence_code_expires_at=win_end,
             presence_challenge_required=True
         )
         db.add(sess)
@@ -90,12 +93,29 @@ def create_active_lecture_session(db, duration_minutes=15, presence_code="4829")
         db.refresh(sess)
     else:
         sess.presence_code = presence_code
-        sess.presence_code_expires_at = now + timedelta(minutes=duration_minutes)
+        sess.presence_code_expires_at = win_end
         sess.presence_challenge_required = True
         sess.opened_at = now
         sess.duration_minutes = duration_minutes
         db.commit()
         db.refresh(sess)
+
+    spw = db.query(SessionPresenceWindow).filter(
+        SessionPresenceWindow.session_id == sess.id,
+        SessionPresenceWindow.window_index == win["window_index"],
+    ).first()
+    if spw:
+        spw.presence_code = presence_code
+        spw.expires_at = win_end
+    else:
+        db.add(SessionPresenceWindow(
+            institution_id=sess.institution_id,
+            session_id=sess.id,
+            window_index=win["window_index"],
+            presence_code=presence_code,
+            expires_at=win_end,
+        ))
+    db.commit()
     return sess
 
 
@@ -205,7 +225,7 @@ def test_untrusted_phone_cannot_mark_attendance():
 
         # Submit random unregistered device token
         resp = client.post("/api/v1/attendance/mark", json={
-            "session_token": sess.token,
+            "session_token": generate_rotating_qr_token(sess.id),
             "device_token": f"rogue_phone_{secrets.token_hex(8)}",
             "device_secret": secrets.token_hex(32),
             "presence_code": sess.presence_code
@@ -233,7 +253,7 @@ def test_invalid_device_secret_rejected():
 
         # Submit valid device_token but WRONG secret
         resp = client.post("/api/v1/attendance/mark", json={
-            "session_token": sess.token,
+            "session_token": generate_rotating_qr_token(sess.id),
             "device_token": dev.device_token,
             "device_secret": "tampered_wrong_secret_1234567890abcdef",
             "presence_code": sess.presence_code
@@ -271,7 +291,7 @@ def test_revoked_phone_cannot_mark_attendance():
         attendance_rate_limiter.reset()
 
         resp = client.post("/api/v1/attendance/mark", json={
-            "session_token": sess.token,
+            "session_token": generate_rotating_qr_token(sess.id),
             "device_token": rev_dev.device_token,
             "device_secret": "secret123",
             "presence_code": sess.presence_code
@@ -354,7 +374,7 @@ def test_student_a_marks_attendance_on_trusted_phone():
 
         # Mark attendance
         mark_resp = client.post("/api/v1/attendance/mark", json={
-            "session_token": sess.token,
+            "session_token": generate_rotating_qr_token(sess.id),
             "device_token": dev_token_A,
             "device_secret": secret_A,
             "presence_code": sess.presence_code
@@ -401,7 +421,7 @@ def test_student_b_logging_in_on_student_a_phone_cannot_mark_attendance():
 
         # Student B uses Student A's device token
         resp = client.post("/api/v1/attendance/mark", json={
-            "session_token": sess.token,
+            "session_token": generate_rotating_qr_token(sess.id),
             "device_token": devA.device_token,
             "device_secret": "any_secret",
             "presence_code": sess.presence_code
@@ -423,7 +443,7 @@ def test_valid_jwt_alone_cannot_bypass_device_check():
 
         # Empty device token
         resp = client.post("/api/v1/attendance/mark", json={
-            "session_token": sess.token,
+            "session_token": generate_rotating_qr_token(sess.id),
             "device_token": "",
             "presence_code": sess.presence_code
         }, headers=headers)
@@ -446,7 +466,7 @@ def test_faculty_and_admin_continue_authorized_workflows():
         # Faculty cannot mark student attendance directly via student endpoint
         sess = create_active_lecture_session(db)
         r_fac_mark = client.post("/api/v1/attendance/mark", json={
-            "session_token": sess.token
+            "session_token": generate_rotating_qr_token(sess.id)
         }, headers=fac_headers)
         assert r_fac_mark.status_code == 403
 
@@ -618,7 +638,7 @@ def test_newly_enrolled_replacement_phone_succeeds_after_reset():
         attendance_rate_limiter.reset()
 
         mark_resp = client.post("/api/v1/attendance/mark", json={
-            "session_token": sess.token,
+            "session_token": generate_rotating_qr_token(sess.id),
             "device_token": new_dev_token,
             "device_secret": new_secret,
             "presence_code": sess.presence_code
@@ -713,7 +733,7 @@ def test_invalid_presence_challenge_rejected_and_audited():
 
         # Submit WRONG presence code
         resp = client.post("/api/v1/attendance/mark", json={
-            "session_token": sess.token,
+            "session_token": generate_rotating_qr_token(sess.id),
             "device_token": dev.device_token,
             "presence_code": "0000"
         }, headers=headers)
@@ -758,7 +778,7 @@ def test_faculty_rotates_presence_code_and_old_code_fails():
 
         # Try with old code "1111" -> must be rejected
         old_resp = client.post("/api/v1/attendance/mark", json={
-            "session_token": sess.token,
+            "session_token": generate_rotating_qr_token(sess.id),
             "device_token": dev.device_token,
             "presence_code": "1111"
         }, headers=headers)
@@ -795,7 +815,7 @@ def test_duplicate_attendance_submission_is_idempotent():
 
         # Mark first time -> SUCCESS
         r1 = client.post("/api/v1/attendance/mark", json={
-            "session_token": sess.token,
+            "session_token": generate_rotating_qr_token(sess.id),
             "device_token": dev_token,
             "device_secret": sec,
             "presence_code": sess.presence_code
@@ -805,7 +825,7 @@ def test_duplicate_attendance_submission_is_idempotent():
 
         # Mark second time -> ALREADY_RECORDED
         dup_resp = client.post("/api/v1/attendance/mark", json={
-            "session_token": sess.token,
+            "session_token": generate_rotating_qr_token(sess.id),
             "device_token": dev_token,
             "device_secret": sec,
             "presence_code": sess.presence_code
@@ -932,7 +952,7 @@ def test_legacy_unclaimed_devices_cannot_mark_attendance():
         attendance_rate_limiter.reset()
 
         resp = client.post("/api/v1/attendance/mark", json={
-            "session_token": sess.token,
+            "session_token": generate_rotating_qr_token(sess.id),
             "device_token": leg_dev.device_token,
             "presence_code": sess.presence_code
         }, headers=headers)

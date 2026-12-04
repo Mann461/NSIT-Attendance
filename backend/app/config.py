@@ -38,6 +38,8 @@ class Settings:
     REFRESH_TOKEN_EXPIRE_DAYS: int = 7
     INVITE_TOKEN_EXPIRE_HOURS: int = 72
     QR_ROTATION_SECONDS: int = 15
+    QR_CLOCK_SKEW_WINDOWS: int = 0
+    QR_BOUNDARY_GRACE_SECONDS: int = 3
     SECRET_KEY: str = ""
     DATABASE_URL: str = ""
     REDIS_URL: str = ""
@@ -74,6 +76,8 @@ class Settings:
         self.REFRESH_TOKEN_EXPIRE_DAYS = int(os.getenv("REFRESH_TOKEN_EXPIRE_DAYS", "7"))
         self.INVITE_TOKEN_EXPIRE_HOURS = int(os.getenv("INVITE_TOKEN_EXPIRE_HOURS", "72"))
         self.QR_ROTATION_SECONDS = 15  # Fixed 15-second rotation window
+        self.QR_CLOCK_SKEW_WINDOWS = int(os.getenv("QR_CLOCK_SKEW_WINDOWS", "0"))
+        self.QR_BOUNDARY_GRACE_SECONDS = int(os.getenv("QR_BOUNDARY_GRACE_SECONDS", "3"))
 
         default_cors = (
             "http://localhost:3000,http://127.0.0.1:3000"

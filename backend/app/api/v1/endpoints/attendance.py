@@ -15,7 +15,7 @@ from app.auth.deps import (
 )
 from app.models.schema import (
     Institution, InstitutionMembership, MembershipRole,
-    AttendanceSession, ScheduledLecture, Student, AttendanceRecord,
+    AttendanceSession, Student, AttendanceRecord,
 )
 from app.schemas.pydantic_models import (
     LectureConfirmRequest, StartAttendanceRequest, MarkAttendanceRequest, EditAttendanceRequest,
@@ -23,6 +23,7 @@ from app.schemas.pydantic_models import (
 from app.services.attendance_service import (
     confirm_lecture, start_attendance_session, close_attendance_session,
     mark_student_attendance, edit_student_attendance, rotate_session_presence_code,
+    get_faculty_live_qr_payload,
 )
 from app.services.rate_limiter import (
     attendance_rate_limiter, USER_MAX_REQUESTS, USER_WINDOW_SECONDS,
@@ -69,13 +70,19 @@ async def api_start_attendance(
         duration_minutes=req.duration_minutes,
         user_id=membership.user_id,
     )
+    live = await get_faculty_live_qr_payload(db, session.id, institution.id)
     return {
         "message": "Attendance session started",
         "session_id": session.id,
         "token": session.token,
+        "rotating_token": live["rotating_token"],
+        "window_index": live["window_index"],
+        "window_seconds": live["window_seconds"],
+        "server_time": live["server_time"],
+        "seconds_remaining": live["seconds_remaining"],
         "duration_minutes": session.duration_minutes,
         "status": session.status,
-        "presence_code": session.presence_code,
+        "presence_code": live["presence_code"],
         "presence_code_expires_at": session.presence_code_expires_at.isoformat() if session.presence_code_expires_at else None,
     }
 
@@ -97,7 +104,7 @@ async def api_close_attendance(
 
 
 @router.get("/session/{token_or_id}/details")
-def api_get_session_details(
+async def api_get_session_details(
     token_or_id: str,
     db: Session = Depends(get_db),
     institution: Institution = Depends(get_active_institution),
@@ -154,11 +161,13 @@ def api_get_session_details(
     expires_at = session.opened_at + datetime.timedelta(minutes=session.duration_minutes) if session.opened_at else None
     remaining_seconds = max(0, int((expires_at - utc_now()).total_seconds())) if expires_at and session.status == "ACTIVE" else 0
 
+    is_faculty_or_admin = membership.role in (MembershipRole.FACULTY.value, MembershipRole.INSTITUTION_ADMIN.value)
+
     details_dict = {
         "institution_id": institution.id,
         "institution_name": institution.name,
         "session_id": session.id,
-        "token": session.token,
+        "token": session.token if is_faculty_or_admin else None,
         "status": session.status,
         "duration_minutes": session.duration_minutes,
         "remaining_seconds": remaining_seconds,
@@ -179,14 +188,24 @@ def api_get_session_details(
             "present_count": present_count,
             "percentage": round((present_count / len(all_students) * 100), 1) if all_students else 0.0,
         },
-        "students": student_list,
+        "students": student_list if is_faculty_or_admin else [],
     }
 
-    if membership.role in (MembershipRole.FACULTY.value, MembershipRole.INSTITUTION_ADMIN.value):
-        details_dict["presence_code"] = session.presence_code
-        details_dict["presence_code_expires_at"] = (
-            session.presence_code_expires_at.isoformat() if session.presence_code_expires_at else None
-        )
+    if is_faculty_or_admin:
+        if session.status == "ACTIVE":
+            try:
+                live = await get_faculty_live_qr_payload(db, session.id, institution.id)
+                details_dict["rotating_token"] = live["rotating_token"]
+                details_dict["presence_code"] = live["presence_code"]
+                details_dict["window_index"] = live["window_index"]
+                details_dict["window_seconds"] = live["window_seconds"]
+                details_dict["server_time"] = live["server_time"]
+                details_dict["seconds_remaining"] = live["seconds_remaining"]
+                details_dict["window_expires_at"] = live["window_expires_at"]
+            except HTTPException:
+                details_dict["status"] = session.status
+        else:
+            details_dict["presence_code"] = None
 
     return details_dict
 
@@ -326,28 +345,10 @@ def api_generate_qr_code(token: str, request: Request):
 
 
 @router.get("/session/{session_id}/rotating-token")
-def api_get_rotating_token(
+async def api_get_rotating_token(
     session_id: int,
     db: Session = Depends(get_db),
     institution: Institution = Depends(get_active_institution),
     membership: InstitutionMembership = Depends(require_faculty),
 ):
-    from app.auth.security import generate_rotating_qr_token, get_qr_window_info
-    session = db.query(AttendanceSession).filter(
-        AttendanceSession.id == session_id,
-        AttendanceSession.institution_id == institution.id,
-    ).first()
-    if not session:
-        raise HTTPException(status_code=404, detail="Attendance session not found")
-    if session.status != "ACTIVE":
-        raise HTTPException(status_code=400, detail="Attendance session is not active")
-    win = get_qr_window_info(window_seconds=15)
-    rotating_token = generate_rotating_qr_token(session.id, window_seconds=15, now_ts=win["server_time"])
-    return {
-        "session_id": session.id,
-        "rotating_token": rotating_token,
-        "window_seconds": 15,
-        "window_index": win["window_index"],
-        "server_time": win["server_time"],
-        "seconds_remaining": win["seconds_remaining"],
-    }
+    return await get_faculty_live_qr_payload(db, session_id, institution.id)
