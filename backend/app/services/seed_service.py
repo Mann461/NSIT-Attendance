@@ -1,10 +1,12 @@
 import datetime
+import os
 from sqlalchemy.orm import Session
-from app.database import Base, engine, SessionLocal
+from app.database import Base, engine
 from app.models.schema import (
+    Institution, InstitutionSettings, InstitutionStatus, InstitutionType,
+    InstitutionMembership, MembershipRole, MembershipStatus,
     User, UserRole, Class, Student, Faculty, Subject, SubjectType,
-    TimetableEntry, ScheduledLecture, LectureStatus, AttendanceSession,
-    SessionStatus, AttendanceRecord, AttendanceStatus, AttendanceSource
+    TimetableEntry,
 )
 from app.auth.security import hash_password
 
@@ -45,32 +47,96 @@ STUDENT_SEED_DATA = [
 ]
 
 
-def seed_database(db: Session):
-    Base.metadata.create_all(bind=engine)
+def _ensure_membership(db: Session, user_id: int, institution_id: int, role: str):
+    membership = db.query(InstitutionMembership).filter(
+        InstitutionMembership.user_id == user_id,
+        InstitutionMembership.institution_id == institution_id,
+    ).first()
+    if not membership:
+        membership = InstitutionMembership(
+            user_id=user_id,
+            institution_id=institution_id,
+            role=role,
+            status=MembershipStatus.ACTIVE.value,
+            is_default=True,
+        )
+        db.add(membership)
+        db.commit()
+    return membership
 
-    # 1. Admin User
+
+def seed_database(db: Session):
+    # Only allow demo/test seeding in pytest or when explicitly enabled
+    if "PYTEST_CURRENT_TEST" not in os.environ and os.getenv("ENABLE_DEMO_SEED", "false").lower() != "true":
+        return
+
+    # 0. NSIT-IFSCS Institution & Settings
+    nsit = db.query(Institution).filter(Institution.slug == "nsit-ifscs").first()
+    if not nsit:
+        nsit = Institution(
+            name="NSIT - Institute of Forensic Sciences & Cyber Security",
+            slug="nsit-ifscs",
+            official_email="admin@nsit.ac.in",
+            email_domain="nsit.ac.in",
+            institution_type=InstitutionType.INSTITUTE.value,
+            contact_person="System Administrator",
+            status=InstitutionStatus.ACTIVE.value,
+        )
+        db.add(nsit)
+        db.commit()
+        db.refresh(nsit)
+
+    nsit_settings = db.query(InstitutionSettings).filter(
+        InstitutionSettings.institution_id == nsit.id
+    ).first()
+    if not nsit_settings:
+        nsit_settings = InstitutionSettings(
+            institution_id=nsit.id,
+            academic_year="2026-27",
+            timezone="Asia/Kolkata",
+            primary_color="#2563eb",
+            accent_color="#4f46e5",
+            min_attendance_threshold=75,
+            qr_rotation_seconds=15,
+            default_session_duration_minutes=5,
+            require_presence_code=True,
+            allow_faculty_device_reset=True,
+        )
+        db.add(nsit_settings)
+        db.commit()
+
+    # 1. Institution Admin User
     admin_user = db.query(User).filter(User.email == "admin@nsit.ac.in").first()
     if not admin_user:
         admin_user = User(
             email="admin@nsit.ac.in",
             password_hash=hash_password("Admin@123"),
             full_name="System Administrator",
-            role=UserRole.ADMIN.value
+            role=UserRole.ADMIN.value,
+            is_platform_admin=False,
+            email_verified=True,
         )
         db.add(admin_user)
         db.commit()
+        db.refresh(admin_user)
+    _ensure_membership(db, admin_user.id, nsit.id, MembershipRole.INSTITUTION_ADMIN.value)
 
     # 2. Class
-    cls = db.query(Class).filter(Class.code == "CSE-CS-3").first()
+    cls = db.query(Class).filter(
+        Class.institution_id == nsit.id,
+        Class.code == "CSE-CS-3",
+    ).first()
     if not cls:
         cls = Class(
+            institution_id=nsit.id,
             name="B.Tech-M.Tech CSE (Cyber Security)",
             code="CSE-CS-3",
+            department="Department of Cyber Security",
             semester="III",
             room_no="109",
             academic_year="2026-27",
             term_start=datetime.date(2026, 7, 22),
-            term_end=datetime.date(2026, 12, 31)
+            term_end=datetime.date(2026, 12, 31),
         )
         db.add(cls)
         db.commit()
@@ -83,7 +149,7 @@ def seed_database(db: Session):
         ("sailesh.iyer@nsit.ac.in", "Prof. (Dr.) Sailesh Iyer", "FAC003", "Department of Cyber Security", "SI"),
         ("nikunj.tahilramani@nsit.ac.in", "Dr. Nikunj Tahilramani", "FAC004", "Department of Cyber Security", "NT"),
         ("vishali.sharma@nsit.ac.in", "Dr. Vishali Sharma", "FAC005", "Department of Cyber Security", "VS"),
-        ("hepi.suthar@nsit.ac.in", "Ms. Hepi Suthar", "FAC006", "Department of Cyber Security", "HS")
+        ("hepi.suthar@nsit.ac.in", "Ms. Hepi Suthar", "FAC006", "Department of Cyber Security", "HS"),
     ]
 
     faculty_map = {}
@@ -95,19 +161,26 @@ def seed_database(db: Session):
                 email=email,
                 password_hash=faculty_pwd_hash,
                 full_name=name,
-                role=UserRole.FACULTY.value
+                role=UserRole.FACULTY.value,
+                email_verified=True,
             )
             db.add(u)
             db.commit()
             db.refresh(u)
 
-        f = db.query(Faculty).filter(Faculty.user_id == u.id).first()
+        _ensure_membership(db, u.id, nsit.id, MembershipRole.FACULTY.value)
+
+        f = db.query(Faculty).filter(
+            Faculty.institution_id == nsit.id,
+            Faculty.user_id == u.id,
+        ).first()
         if not f:
             f = Faculty(
+                institution_id=nsit.id,
                 user_id=u.id,
                 employee_code=code,
                 department=dept,
-                abbreviation=abbrev
+                abbreviation=abbrev,
             )
             db.add(f)
             db.commit()
@@ -131,16 +204,24 @@ def seed_database(db: Session):
 
     subject_map = {}
     for code, name, credits, stype in subjects_data:
-        sub = db.query(Subject).filter(Subject.code == code).first()
+        sub = db.query(Subject).filter(
+            Subject.institution_id == nsit.id,
+            Subject.code == code,
+        ).first()
         if not sub:
-            sub = Subject(code=code, name=name, credits=credits, subject_type=stype)
+            sub = Subject(
+                institution_id=nsit.id,
+                code=code,
+                name=name,
+                credits=credits,
+                subject_type=stype,
+            )
             db.add(sub)
             db.commit()
             db.refresh(sub)
         subject_map[code] = sub
 
     # 5. Students (33 students)
-    student_objs = []
     student_pwd_hash = hash_password("Student@123")
     for enroll, roll, name in STUDENT_SEED_DATA:
         email = f"student{roll}@nsit.ac.in"
@@ -150,57 +231,53 @@ def seed_database(db: Session):
                 email=email,
                 password_hash=student_pwd_hash,
                 full_name=name,
-                role=UserRole.STUDENT.value
+                role=UserRole.STUDENT.value,
+                email_verified=True,
             )
             db.add(u)
             db.commit()
             db.refresh(u)
 
-        st = db.query(Student).filter(Student.user_id == u.id).first()
+        _ensure_membership(db, u.id, nsit.id, MembershipRole.STUDENT.value)
+
+        st = db.query(Student).filter(
+            Student.institution_id == nsit.id,
+            Student.user_id == u.id,
+        ).first()
         if not st:
             st = Student(
+                institution_id=nsit.id,
                 user_id=u.id,
                 enrollment_no=enroll,
                 roll_no=roll,
                 class_id=cls.id,
                 semester="III",
-                branch="Cyber Security"
+                branch="Cyber Security",
             )
             db.add(st)
             db.commit()
             db.refresh(st)
-        student_objs.append(st)
 
-    # 6. Timetable Entries matching Image 2 schedule
-    # Monday = 0, Tuesday = 1, Wednesday = 2, Thursday = 3, Friday = 4
+    # 6. Timetable Entries
     timetable_schedule = [
-        # Monday
         (0, "09:30", "10:25", "CTBT-PCC-301", "MS", "109"),
         (0, "10:25", "11:20", "CTBT-BSC-301", "AT", "109"),
         (0, "11:20", "12:15", "CTBT-PCC-302", "SI", "109"),
         (0, "13:15", "14:10", "CTBT-PCC-303", "NT", "109"),
         (0, "14:10", "15:05", "CTBT-ESC-301", "HS", "109"),
         (0, "15:05", "16:00", "CTBT-PCC-304", "VS", "109"),
-
-        # Tuesday
         (1, "09:30", "10:25", "CTBT-PCC-304", "VS", "109"),
         (1, "10:25", "12:15", "CTBT-PCC-303L", "NT", "108 C"),
         (1, "13:15", "15:05", "CTBT-PCC-302L", "MS", "108 C"),
         (1, "15:05", "16:00", "CTBT-ESC-301", "HS", "109"),
-
-        # Wednesday
         (2, "09:30", "10:25", "CTBT-PCC-301", "MS", "109"),
         (2, "10:25", "11:20", "CTBT-BSC-301", "AT", "109"),
         (2, "11:20", "12:15", "CTBT-PCC-302", "SI", "109"),
         (2, "14:10", "16:00", "CTBT-PCC-304L", "VS", "108 C"),
-
-        # Thursday
         (3, "09:30", "10:25", "CTBT-PCC-304", "VS", "109"),
         (3, "10:25", "12:15", "CTBT-PCC-303L", "NT", "108 C"),
         (3, "13:15", "14:10", "CTBT-BSC-301", "AT", "109"),
         (3, "14:10", "16:00", "CTBT-PCC-301L", "MS", "108 C"),
-
-        # Friday
         (4, "09:30", "10:25", "CTBT-ESC-301", "HS", "109"),
         (4, "10:25", "11:20", "CTBT-BSC-301", "AT", "109"),
         (4, "11:20", "12:15", "CTBT-PCC-302", "SI", "109"),
@@ -208,7 +285,6 @@ def seed_database(db: Session):
         (4, "15:05", "16:00", "CTBT-PCC-301", "MS", "109"),
     ]
 
-    maths_entry = None
     for day, s_time, e_time, sub_code, fac_abbrev, room in timetable_schedule:
         st = datetime.datetime.strptime(s_time, "%H:%M").time()
         et = datetime.datetime.strptime(e_time, "%H:%M").time()
@@ -216,14 +292,16 @@ def seed_database(db: Session):
         fac = faculty_map[fac_abbrev]
 
         te = db.query(TimetableEntry).filter(
+            TimetableEntry.institution_id == nsit.id,
             TimetableEntry.class_id == cls.id,
             TimetableEntry.subject_id == sub.id,
             TimetableEntry.day_of_week == day,
-            TimetableEntry.start_time == st
+            TimetableEntry.start_time == st,
         ).first()
 
         if not te:
             te = TimetableEntry(
+                institution_id=nsit.id,
                 class_id=cls.id,
                 subject_id=sub.id,
                 faculty_id=fac.id,
@@ -232,11 +310,11 @@ def seed_database(db: Session):
                 end_time=et,
                 room=room,
                 effective_from=datetime.date(2026, 7, 22),
-                effective_until=datetime.date(2026, 12, 31)
+                effective_until=datetime.date(2026, 12, 31),
             )
             db.add(te)
             db.commit()
             db.refresh(te)
 
     db.commit()
-    print("Database seeding (core structure: class, faculty, subjects, students, timetable) completed successfully!")
+    print("Database seeding (NSIT-IFSCS multi-tenant structure) completed successfully!")

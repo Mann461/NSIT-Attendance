@@ -47,6 +47,7 @@ async def confirm_lecture(
 
     # Audit log
     audit = AuditLog(
+        institution_id=lecture.institution_id,
         user_id=user_id,
         action=f"LECTURE_{status_str}",
         entity="ScheduledLecture",
@@ -82,6 +83,7 @@ async def start_attendance_session(db: Session, lecture_id: int, duration_minute
     else:
         token = generate_secure_session_token()
         session = AttendanceSession(
+            institution_id=lecture.institution_id,
             scheduled_lecture_id=lecture.id,
             token=token,
             status=SessionStatus.ACTIVE.value,
@@ -96,6 +98,7 @@ async def start_attendance_session(db: Session, lecture_id: int, duration_minute
     lecture.status = LectureStatus.ACTIVE.value
 
     audit = AuditLog(
+        institution_id=lecture.institution_id,
         user_id=user_id,
         action="ATTENDANCE_SESSION_STARTED",
         entity="AttendanceSession",
@@ -121,6 +124,7 @@ async def rotate_session_presence_code(db: Session, session_id: int, user_id: in
     session.presence_code_expires_at = now + datetime.timedelta(minutes=session.duration_minutes)
 
     audit = AuditLog(
+        institution_id=session.institution_id,
         user_id=user_id,
         action="PRESENCE_CODE_ROTATED",
         entity="AttendanceSession",
@@ -158,6 +162,7 @@ async def close_attendance_session(db: Session, session_id: int, user_id: int = 
     for student in students:
         if student.id not in existing_student_ids:
             absent_record = AttendanceRecord(
+                institution_id=session.institution_id,
                 session_id=session.id,
                 student_id=student.id,
                 device_id=None,
@@ -168,6 +173,7 @@ async def close_attendance_session(db: Session, session_id: int, user_id: int = 
             db.add(absent_record)
 
     audit = AuditLog(
+        institution_id=session.institution_id,
         user_id=user_id,
         action="ATTENDANCE_SESSION_CLOSED",
         entity="AttendanceSession",
@@ -241,6 +247,7 @@ async def mark_student_attendance(
         # Verify presence challenge timing-safe
         if not presence_code or not verify_presence_code(presence_code, session.presence_code):
             audit = AuditLog(
+                institution_id=session.institution_id,
                 user_id=student_user_id,
                 action="SUSPICIOUS_PRESENCE_CHALLENGE_FAILED",
                 entity="AttendanceSession",
@@ -287,6 +294,7 @@ async def mark_student_attendance(
     # Verify device_token matches student's registered active device
     if device_token != student_device.device_token:
         audit = AuditLog(
+            institution_id=session.institution_id,
             user_id=student_user_id,
             action="UNTRUSTED_DEVICE_ATTENDANCE_BLOCKED",
             entity="AttendanceSession",
@@ -305,6 +313,7 @@ async def mark_student_attendance(
     if student_device.device_secret_hash:
         if not device_secret or not verify_device_secret(device_secret, student_device.device_secret_hash):
             audit = AuditLog(
+                institution_id=session.institution_id,
                 user_id=student_user_id,
                 action="DEVICE_SECRET_VERIFICATION_FAILED",
                 entity="AttendanceSession",
@@ -349,6 +358,7 @@ async def mark_student_attendance(
     if existing_device_record:
         # Audit log proxy attempt
         audit = AuditLog(
+            institution_id=session.institution_id,
             user_id=student_user_id,
             action="PROXY_ATTENDANCE_ATTEMPT",
             entity="AttendanceSession",
@@ -365,6 +375,7 @@ async def mark_student_attendance(
 
     # Insert AttendanceRecord
     new_record = AttendanceRecord(
+        institution_id=session.institution_id,
         session_id=session.id,
         student_id=student.id,
         device_id=device.id,
@@ -376,6 +387,7 @@ async def mark_student_attendance(
 
     # Audit log
     audit = AuditLog(
+        institution_id=session.institution_id,
         user_id=student_user_id,
         action="ATTENDANCE_MARKED_PRESENT",
         entity="AttendanceRecord",
@@ -479,6 +491,7 @@ async def edit_student_attendance(
 
     if not record:
         record = AttendanceRecord(
+            institution_id=session.institution_id,
             session_id=session_id,
             student_id=student_id,
             device_id=None,
@@ -493,6 +506,7 @@ async def edit_student_attendance(
         record.remarks = remarks or "Manual edit by faculty"
 
     audit = AuditLog(
+        institution_id=session.institution_id,
         user_id=faculty_user_id,
         action="ATTENDANCE_MODIFIED",
         entity="AttendanceRecord",

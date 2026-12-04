@@ -54,6 +54,35 @@ def test_websocket_realtime_stream():
 
     db = SessionLocal()
     session = db.query(AttendanceSession).first()
+    if not session:
+        import datetime, secrets
+        from app.database import utc_now
+        tt = db.query(TimetableEntry).first()
+        lec = ScheduledLecture(
+            institution_id=tt.institution_id,
+            timetable_id=tt.id,
+            date=datetime.date(2026, 10, 14),
+            scheduled_start=datetime.time(9, 30),
+            scheduled_end=datetime.time(10, 25),
+            lecture_number=1,
+            status="ACTIVE"
+        )
+        db.add(lec)
+        db.flush()
+        session = AttendanceSession(
+            institution_id=tt.institution_id,
+            scheduled_lecture_id=lec.id,
+            token=f"ws_test_tok_{secrets.token_hex(8)}",
+            status="ACTIVE",
+            opened_at=utc_now(),
+            duration_minutes=15,
+            presence_code="1234",
+            presence_code_expires_at=utc_now() + datetime.timedelta(minutes=15),
+            presence_challenge_required=True
+        )
+        db.add(session)
+        db.commit()
+        db.refresh(session)
     faculty_user = db.query(User).filter(User.role == "FACULTY").first()
     student_user = db.query(User).filter(User.role == "STUDENT").first()
     db.close()
@@ -121,6 +150,7 @@ def test_burst_concurrent_load():
         if not lec:
             import datetime
             lec = ScheduledLecture(
+                institution_id=1,
                 timetable_id=1,
                 date=datetime.date(2026, 9, 14),
                 scheduled_start=datetime.time(9, 0),

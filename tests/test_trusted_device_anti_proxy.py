@@ -46,6 +46,7 @@ def create_active_lecture_session(db, duration_minutes=15, presence_code="4829")
     if not lec:
         tt = db.query(TimetableEntry).first()
         lec = ScheduledLecture(
+            institution_id=tt.institution_id,
             timetable_id=tt.id,
             date=utc_now().date(),
             scheduled_start=datetime.strptime("09:00", "%H:%M").time(),
@@ -64,6 +65,7 @@ def create_active_lecture_session(db, duration_minutes=15, presence_code="4829")
     now = utc_now()
     if not sess:
         sess = AttendanceSession(
+            institution_id=lec.institution_id,
             scheduled_lecture_id=lec.id,
             token=f"sess_tok_{secrets.token_hex(12)}",
             status=SessionStatus.ACTIVE.value,
@@ -246,6 +248,7 @@ def test_revoked_phone_cannot_mark_attendance():
 
         # Create a revoked device
         rev_dev = Device(
+            institution_id=student3.institution_id,
             student_id=student3.id,
             device_token=f"revoked_phone_{secrets.token_hex(8)}",
             device_secret_hash=hash_device_secret("secret123"),
@@ -480,6 +483,7 @@ def test_unauthorized_faculty_cannot_reset_outside_scope():
         c99 = db.query(Class).filter(Class.name == "Class-Unassigned-99").first()
         if not c99:
             c99 = Class(
+                institution_id=1,
                 name="Class-Unassigned-99",
                 code="CSE-CS-99",
                 semester="VII",
@@ -505,6 +509,7 @@ def test_unauthorized_faculty_cannot_reset_outside_scope():
         st_outside = db.query(Student).filter(Student.user_id == u_outside.id).first()
         if not st_outside:
             st_outside = Student(
+                institution_id=c99.institution_id,
                 user_id=u_outside.id,
                 enrollment_no="999999999999",
                 roll_no="99CS999",
@@ -859,6 +864,7 @@ def test_database_constraint_prevents_multiple_active_devices_per_student():
 
         # Add first ACTIVE device
         dev1 = Device(
+            institution_id=student.institution_id,
             student_id=student.id,
             device_token=f"sql_dev1_{secrets.token_hex(6)}",
             status=DeviceStatus.ACTIVE.value,
@@ -869,6 +875,7 @@ def test_database_constraint_prevents_multiple_active_devices_per_student():
 
         # Add second ACTIVE device directly via ORM/SQL
         dev2 = Device(
+            institution_id=student.institution_id,
             student_id=student.id,
             device_token=f"sql_dev2_{secrets.token_hex(6)}",
             status=DeviceStatus.ACTIVE.value,
@@ -881,6 +888,7 @@ def test_database_constraint_prevents_multiple_active_devices_per_student():
 
         # Adding a REVOKED device for same student MUST succeed (partial index allows multiple REVOKED)
         dev_revoked = Device(
+            institution_id=student.institution_id,
             student_id=student.id,
             device_token=f"sql_dev_rev_{secrets.token_hex(6)}",
             status=DeviceStatus.REVOKED.value,
@@ -911,6 +919,7 @@ def test_legacy_unclaimed_devices_cannot_mark_attendance():
 
         # Legacy device with no student_id
         leg_dev = Device(
+            institution_id=student.institution_id,
             student_id=None,
             device_token=f"legacy_dev_{secrets.token_hex(6)}",
             status=DeviceStatus.LEGACY_UNCLAIMED.value,

@@ -51,6 +51,7 @@ def register_student_device(
             if conflict_device.student_id is not None and conflict_device.student_id != student.id:
                 # Audit cross-account attempt
                 audit = AuditLog(
+                    institution_id=student.institution_id,
                     user_id=student_user_id,
                     action="CROSS_ACCOUNT_DEVICE_ENROLLMENT_BLOCKED",
                     entity="Device",
@@ -97,6 +98,7 @@ def register_student_device(
             device_record = unclaimed
         else:
             device_record = Device(
+                institution_id=student.institution_id,
                 student_id=student.id,
                 device_token=dev_token,
                 device_secret_hash=secret_hash,
@@ -109,6 +111,7 @@ def register_student_device(
             db.flush()
 
         audit = AuditLog(
+            institution_id=student.institution_id,
             user_id=student_user_id,
             action="TRUSTED_DEVICE_REGISTERED",
             entity="Device",
@@ -242,6 +245,7 @@ def reset_student_device(
         if not teaches_class:
             # Audit unauthorized attempt
             audit = AuditLog(
+                institution_id=student.institution_id,
                 user_id=faculty_user_id,
                 action="UNAUTHORIZED_DEVICE_RESET_ATTEMPT",
                 entity="Student",
@@ -279,6 +283,7 @@ def reset_student_device(
 
     # Create immutable audit record in device_reset_logs
     reset_log = DeviceResetLog(
+        institution_id=student.institution_id,
         student_id=student.id,
         faculty_user_id=faculty_user_id,
         old_device_id=old_device_id,
@@ -290,6 +295,7 @@ def reset_student_device(
 
     # Record general security audit event
     audit = AuditLog(
+        institution_id=student.institution_id,
         user_id=faculty_user_id,
         action="FACULTY_DEVICE_RESET_AUTHORIZED",
         entity="Device",

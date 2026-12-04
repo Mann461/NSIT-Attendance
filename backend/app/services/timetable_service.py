@@ -28,6 +28,7 @@ def get_today_schedule(db: Session, target_date: datetime.date, class_id: int = 
         if not lecture:
             # Create a new SCHEDULED lecture instance
             lecture = ScheduledLecture(
+                institution_id=entry.institution_id,
                 timetable_id=entry.id,
                 date=target_date,
                 scheduled_start=entry.start_time,

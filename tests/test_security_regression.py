@@ -42,6 +42,7 @@ def get_or_create_active_session():
             lec = db.query(ScheduledLecture).first()
             if not lec:
                 lec = ScheduledLecture(
+                    institution_id=te.institution_id if te else 1,
                     timetable_id=te.id if te else 1,
                     date=datetime.date(2026, 10, 14),
                     scheduled_start=datetime.time(10, 25),
@@ -53,6 +54,7 @@ def get_or_create_active_session():
                 db.commit()
                 db.refresh(lec)
             session = AttendanceSession(
+                institution_id=lec.institution_id,
                 scheduled_lecture_id=lec.id,
                 token="test_active_session_token",
                 status="ACTIVE",

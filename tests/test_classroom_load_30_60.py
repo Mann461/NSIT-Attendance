@@ -43,6 +43,7 @@ def ensure_60_students_in_db():
                     db.add(u)
                     db.flush()
                     st = Student(
+                        institution_id=class_1.institution_id if class_1 else 1,
                         user_id=u.id,
                         enrollment_no=enroll_str,
                         roll_no=roll_str,
@@ -60,6 +61,7 @@ def create_fresh_test_session(duration_minutes=30):
     try:
         tt = db.query(TimetableEntry).filter(TimetableEntry.class_id == 1).first()
         lec = ScheduledLecture(
+            institution_id=tt.institution_id,
             timetable_id=tt.id,
             date=utc_now().date(),
             scheduled_start=datetime.strptime("10:00", "%H:%M").time(),
@@ -75,6 +77,7 @@ def create_fresh_test_session(duration_minutes=30):
         token = f"load_tok_{secrets.token_hex(16)}"
         now = utc_now()
         sess = AttendanceSession(
+            institution_id=lec.institution_id,
             scheduled_lecture_id=lec.id,
             token=token,
             status=SessionStatus.ACTIVE.value,
@@ -119,6 +122,7 @@ def run_burst_test(session_id, session_token, student_count, target_duration_sec
         dev_token = f"dev_load_{s.id}_{session_id}"
         dev_secret = f"secret_load_{s.id}"
         dev_rec = Device(
+            institution_id=s.institution_id,
             student_id=s.id,
             device_token=dev_token,
             device_secret_hash=hash_device_secret(dev_secret),
