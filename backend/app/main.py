@@ -112,20 +112,76 @@ def root():
     }
 
 
-@app.get("/health")
-def health(db: Session = Depends(get_db)):
+@app.get("/health/live")
+def health_live():
+    return {
+        "status": "alive",
+        "app": settings.PROJECT_NAME,
+        "version": settings.VERSION,
+    }
+
+
+@app.get("/health/db")
+def health_db(db: Session = Depends(get_db)):
     try:
         db.execute(text("SELECT 1"))
-        return {
-            "status": "healthy",
-            "database": "connected",
-            "database_type": settings.DATABASE_URL.split("://")[0],
-        }
+        return {"status": "ready", "database": "connected"}
     except Exception:
         return JSONResponse(
             status_code=503,
-            content={"status": "unhealthy", "database": "unavailable"},
+            content={"status": "unready", "database": "unavailable"},
         )
+
+
+@app.get("/health/redis")
+def health_redis():
+    ping_result = redis_coordinator.ping_sync()
+    if ping_result is True:
+        return {"status": "ready", "redis": "connected"}
+    if ping_result is None:
+        redis_required = settings.ENVIRONMENT == "production" or os.getenv("REDIS_REQUIRED", "false").lower() == "true"
+        if redis_required:
+            return JSONResponse(
+                status_code=503,
+                content={"status": "unready", "redis": "not_configured"},
+            )
+        return {"status": "ready", "redis": "not_configured"}
+    return JSONResponse(
+        status_code=503,
+        content={"status": "unready", "redis": "unavailable"},
+    )
+
+
+@app.get("/health")
+def health(db: Session = Depends(get_db)):
+    db_ok = False
+    try:
+        db.execute(text("SELECT 1"))
+        db_ok = True
+    except Exception:
+        db_ok = False
+
+    ping_result = redis_coordinator.ping_sync()
+    redis_required = settings.ENVIRONMENT == "production" or os.getenv("REDIS_REQUIRED", "false").lower() == "true"
+    if ping_result is True:
+        redis_state = "connected"
+        redis_ok = True
+    elif ping_result is None:
+        redis_state = "not_configured"
+        redis_ok = not redis_required
+    else:
+        redis_state = "unavailable"
+        redis_ok = False
+
+    overall_ok = db_ok and redis_ok
+    payload = {
+        "status": "healthy" if overall_ok else "unhealthy",
+        "database": "connected" if db_ok else "unavailable",
+        "redis": redis_state,
+    }
+    if not overall_ok:
+        return JSONResponse(status_code=503, content=payload)
+    return payload
 
 
 @app.websocket("/ws/attendance/{session_id}")

@@ -1,0 +1,69 @@
+import os
+from unittest.mock import patch
+from fastapi.testclient import TestClient
+
+from app.main import app
+from app.services.redis_service import redis_coordinator
+
+
+client = TestClient(app)
+
+
+def test_separated_health_endpoints_no_secret_leakage():
+    live = client.get("/health/live")
+    assert live.status_code == 200
+    assert live.json()["status"] == "alive"
+
+    db_res = client.get("/health/db")
+    assert db_res.status_code == 200
+    db_body = db_res.json()
+    assert db_body == {"status": "ready", "database": "connected"}
+    assert "database_type" not in db_body
+
+    with patch.object(redis_coordinator, "ping_sync", return_value=True):
+        red_ok = client.get("/health/redis")
+        assert red_ok.status_code == 200
+        assert red_ok.json() == {"status": "ready", "redis": "connected"}
+
+        agg_ok = client.get("/health")
+        assert agg_ok.status_code == 200
+        assert agg_ok.json() == {
+            "status": "healthy",
+            "database": "connected",
+            "redis": "connected",
+        }
+
+    with patch.object(redis_coordinator, "ping_sync", return_value=False):
+        red_down = client.get("/health/redis")
+        assert red_down.status_code == 503
+        assert red_down.json() == {"status": "unready", "redis": "unavailable"}
+
+        agg_down = client.get("/health")
+        assert agg_down.status_code == 503
+        assert agg_down.json() == {
+            "status": "unhealthy",
+            "database": "connected",
+            "redis": "unavailable",
+        }
+
+
+def test_postgres_url_never_silently_falls_back_to_sqlite(monkeypatch):
+    import importlib
+    import app.config as cfg_mod
+    import app.database as db_mod
+
+    monkeypatch.setenv("ENVIRONMENT", "development")
+    monkeypatch.setenv("DATABASE_URL", "postgresql://baduser:badpass@127.0.0.1:59999/nonexistent_db")
+    monkeypatch.setenv("SECRET_KEY", "test_secret_key_for_postgres_fail_closed_check")
+    try:
+        importlib.reload(cfg_mod)
+        try:
+            importlib.reload(db_mod)
+            raised = False
+        except RuntimeError as exc:
+            raised = "Primary database connection failed" in str(exc)
+        assert raised is True
+    finally:
+        monkeypatch.setenv("DATABASE_URL", "sqlite:///./smartattend_test.db")
+        importlib.reload(cfg_mod)
+        importlib.reload(db_mod)

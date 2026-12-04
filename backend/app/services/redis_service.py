@@ -30,13 +30,40 @@ class RedisCoordinator:
         if self.sync_client is not None:
             return self.sync_client
         try:
-            client = sync_redis.Redis.from_url(settings.REDIS_URL, decode_responses=True, socket_timeout=2)
+            client = sync_redis.Redis.from_url(
+                settings.REDIS_URL,
+                decode_responses=True,
+                socket_connect_timeout=2,
+                socket_timeout=2,
+                retry_on_timeout=True,
+                health_check_interval=30,
+            )
             client.ping()
             self.sync_client = client
             return client
         except Exception:
             self.sync_client = None
             return None
+
+    def ping_sync(self) -> Optional[bool]:
+        """Returns None if REDIS_URL is unconfigured, True if Redis responds to PING, False otherwise."""
+        if not settings.REDIS_URL or sync_redis is None:
+            return None
+        client = self.sync_client or self.connect_sync()
+        if client is None:
+            return False
+        try:
+            return bool(client.ping())
+        except Exception:
+            self.sync_client = None
+            reconnected = self.connect_sync()
+            if reconnected is None:
+                return False
+            try:
+                return bool(reconnected.ping())
+            except Exception:
+                self.sync_client = None
+                return False
 
     async def start_pubsub_listener(self, ws_manager):
         if not settings.REDIS_URL or aioredis is None:

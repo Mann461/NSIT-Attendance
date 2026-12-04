@@ -38,19 +38,17 @@ try:
         conn.execute(text("SELECT 1"))
     print(f">> Successfully connected to database: {settings.DATABASE_URL.split('://')[0]}", flush=True)
 except Exception as e:
-    # Fail closed in production or when STRICT_DB_CHECK is enabled
+    # Never silently fall back to SQLite when PostgreSQL or strict DB mode is configured
     import os
     env_mode = os.getenv("ENVIRONMENT", "development").lower()
-    if env_mode == "production" or os.getenv("STRICT_DB_CHECK", "false").lower() == "true":
+    is_postgres_url = settings.DATABASE_URL.startswith("postgresql")
+    if (
+        env_mode == "production"
+        or is_postgres_url
+        or os.getenv("STRICT_DB_CHECK", "false").lower() == "true"
+    ):
         raise RuntimeError(f"Primary database connection failed in {env_mode} mode: {e}") from e
-    print(f">> Primary database connection failed: {e}. Falling back to SQLite smartattend.db", flush=True)
-    settings.DATABASE_URL = "sqlite:///./smartattend.db"
-    connect_args = {"check_same_thread": False, "timeout": 30}
-    engine = create_engine(
-        settings.DATABASE_URL,
-        connect_args=connect_args,
-        echo=False,
-    )
+    raise RuntimeError(f"SQLite database initialization failed: {e}") from e
 
 if settings.DATABASE_URL.startswith("sqlite"):
     @event.listens_for(engine, "connect")
