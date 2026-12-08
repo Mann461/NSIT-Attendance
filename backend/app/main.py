@@ -133,22 +133,24 @@ def health_db(db: Session = Depends(get_db)):
         )
 
 
+def _get_redis_readiness():
+    ping_result = redis_coordinator.ping_sync()
+    redis_required = os.getenv("REDIS_REQUIRED", "false").lower() == "true"
+    if ping_result is True:
+        return "connected", True
+    if ping_result is None:
+        return "not_configured", (not redis_required)
+    return "unavailable", False
+
+
 @app.get("/health/redis")
 def health_redis():
-    ping_result = redis_coordinator.ping_sync()
-    if ping_result is True:
-        return {"status": "ready", "redis": "connected"}
-    if ping_result is None:
-        redis_required = settings.ENVIRONMENT == "production" or os.getenv("REDIS_REQUIRED", "false").lower() == "true"
-        if redis_required:
-            return JSONResponse(
-                status_code=503,
-                content={"status": "unready", "redis": "not_configured"},
-            )
-        return {"status": "ready", "redis": "not_configured"}
+    redis_state, redis_ok = _get_redis_readiness()
+    if redis_ok:
+        return {"status": "ready", "redis": redis_state}
     return JSONResponse(
         status_code=503,
-        content={"status": "unready", "redis": "unavailable"},
+        content={"status": "unready", "redis": redis_state},
     )
 
 
@@ -161,18 +163,7 @@ def health(db: Session = Depends(get_db)):
     except Exception:
         db_ok = False
 
-    ping_result = redis_coordinator.ping_sync()
-    redis_required = settings.ENVIRONMENT == "production" or os.getenv("REDIS_REQUIRED", "false").lower() == "true"
-    if ping_result is True:
-        redis_state = "connected"
-        redis_ok = True
-    elif ping_result is None:
-        redis_state = "not_configured"
-        redis_ok = not redis_required
-    else:
-        redis_state = "unavailable"
-        redis_ok = False
-
+    redis_state, redis_ok = _get_redis_readiness()
     overall_ok = db_ok and redis_ok
     payload = {
         "status": "healthy" if overall_ok else "unhealthy",
