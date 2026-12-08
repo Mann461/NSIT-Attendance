@@ -3,13 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import {
-  ShieldCheck,
-  Building2,
-  LogOut,
-  RefreshCw,
-  ChevronDown,
-} from "lucide-react";
+import { Building2, ChevronDown, LogOut, RefreshCw } from "lucide-react";
 import {
   API_BASE_URL,
   AuthUser,
@@ -31,6 +25,13 @@ export default function TenantNavbar({ user, sectionTitle }: TenantNavbarProps) 
   const inst = user?.active_institution;
   const memberships = user?.memberships || [];
   const activeRole = user?.active_role || user?.role || "";
+  const accentColor = inst?.primary_color || "#1E3A8A";
+  const initials = (inst?.name || "SA")
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((w) => w[0]?.toUpperCase())
+    .join("");
 
   const handleLogout = async () => {
     try {
@@ -68,40 +69,42 @@ export default function TenantNavbar({ user, sectionTitle }: TenantNavbarProps) 
   };
 
   return (
-    <header className="sticky top-0 z-30 border-b border-slate-800 bg-slate-950/90 backdrop-blur-md">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
+    <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-sm border-b border-stone-200">
+      <div className="h-[3px] w-full" style={{ backgroundColor: accentColor }} />
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-4">
         <div className="flex items-center gap-3 min-w-0">
           <div
-            className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0 border border-slate-700"
-            style={{
-              backgroundColor: inst?.primary_color ? `${inst.primary_color}22` : "#2563eb22",
-              color: inst?.primary_color || "#60a5fa",
-            }}
+            className="w-8 h-8 rounded-md flex items-center justify-center shrink-0 text-xs font-bold text-white tracking-tight"
+            style={{ backgroundColor: accentColor }}
           >
             {inst?.logo_url ? (
               <img
                 src={inst.logo_url}
                 alt={inst.name}
-                className="w-6 h-6 rounded object-cover"
+                className="w-8 h-8 rounded-md object-cover"
               />
             ) : (
-              <ShieldCheck className="w-5 h-5" />
+              initials
             )}
           </div>
 
           <div className="min-w-0">
             <div className="flex items-center gap-2">
-              <span className="font-bold text-white truncate">
-                {inst?.name || "SmartAttend Platform"}
+              <span className="font-semibold text-sm text-stone-900 truncate">
+                {inst?.name || "SmartAttend"}
               </span>
               {sectionTitle && (
-                <span className="hidden md:inline-block text-xs px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 border border-slate-700">
-                  {sectionTitle}
-                </span>
+                <>
+                  <span className="hidden md:inline text-stone-300">/</span>
+                  <span className="hidden md:inline text-xs font-medium text-stone-600">
+                    {sectionTitle}
+                  </span>
+                </>
               )}
             </div>
-            <p className="text-[11px] text-slate-400 truncate">
-              {user?.full_name || user?.email} · {activeRole}
+            <p className="text-[11px] text-stone-500 truncate">
+              {user?.full_name || user?.email}
+              {activeRole ? ` · ${activeRole}` : ""}
               {inst?.academic_year ? ` · ${inst.academic_year}` : ""}
             </p>
           </div>
@@ -111,21 +114,21 @@ export default function TenantNavbar({ user, sectionTitle }: TenantNavbarProps) 
           {user?.is_platform_admin && (
             <Link
               href="/platform"
-              className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-950/60 border border-indigo-500/40 text-indigo-300 hover:bg-indigo-900/50 text-xs font-semibold"
+              className="hidden sm:inline-flex items-center px-2.5 py-1.5 rounded-md border border-stone-200 bg-stone-50 hover:bg-stone-100 text-stone-700 text-xs font-medium transition"
             >
-              Platform Console
+              Platform Governance
             </Link>
           )}
 
           {memberships.length > 1 && (
             <div className="relative flex items-center">
-              <Building2 className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 pointer-events-none" />
+              <Building2 className="w-3.5 h-3.5 text-stone-400 absolute left-2.5 pointer-events-none" />
               <select
                 aria-label="Switch active institution"
                 disabled={switching}
                 value={inst?.id || ""}
                 onChange={(e) => handleSwitchInstitution(Number(e.target.value))}
-                className="pl-8 pr-7 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-200 font-medium appearance-none focus:outline-none focus:border-blue-500"
+                className="pl-7 pr-7 py-1.5 rounded-md bg-white border border-stone-300 text-xs text-stone-800 font-medium appearance-none focus:outline-none focus:border-blue-800"
               >
                 {memberships.map((m) => (
                   <option key={m.institution_id} value={m.institution_id}>
@@ -134,9 +137,9 @@ export default function TenantNavbar({ user, sectionTitle }: TenantNavbarProps) 
                 ))}
               </select>
               {switching ? (
-                <RefreshCw className="w-3.5 h-3.5 text-blue-400 animate-spin absolute right-2 pointer-events-none" />
+                <RefreshCw className="w-3.5 h-3.5 text-blue-700 animate-spin absolute right-2 pointer-events-none" />
               ) : (
-                <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-2 pointer-events-none" />
+                <ChevronDown className="w-3.5 h-3.5 text-stone-400 absolute right-2 pointer-events-none" />
               )}
             </div>
           )}
@@ -144,10 +147,10 @@ export default function TenantNavbar({ user, sectionTitle }: TenantNavbarProps) 
           <button
             type="button"
             onClick={handleLogout}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs font-semibold text-slate-300 hover:text-white transition"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border border-stone-200 hover:bg-stone-100 text-xs font-medium text-stone-700 transition"
           >
-            <LogOut className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">Sign Out</span>
+            <LogOut className="w-3.5 h-3.5 text-stone-500" />
+            <span className="hidden sm:inline">Sign out</span>
           </button>
         </div>
       </div>

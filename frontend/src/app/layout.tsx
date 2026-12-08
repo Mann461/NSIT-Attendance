@@ -1,12 +1,34 @@
 import type { Metadata, Viewport } from "next";
+import { Inter, Source_Serif_4, JetBrains_Mono } from "next/font/google";
 import "./globals.css";
 
+const inter = Inter({
+  subsets: ["latin"],
+  variable: "--font-sans",
+  display: "swap",
+});
+
+const sourceSerif = Source_Serif_4({
+  subsets: ["latin"],
+  weight: ["400", "500", "600"],
+  variable: "--font-serif",
+  display: "swap",
+  adjustFontFallback: false,
+});
+
+const jetbrainsMono = JetBrains_Mono({
+  subsets: ["latin"],
+  variable: "--font-mono",
+  display: "swap",
+});
+
 export const metadata: Metadata = {
-  title: "SmartAttend - Multi-Institution Attendance Platform",
-  description: "Commercial multi-institution timetable-driven attendance platform with 15-second synchronized QR & trusted-device anti-proxy security",
+  title: "SmartAttend — Multi-Institution Academic Attendance",
+  description:
+    "Institutional attendance management with 15-second synchronized classroom verification and trusted-device binding.",
   appleWebApp: {
     capable: true,
-    statusBarStyle: "black-translucent",
+    statusBarStyle: "default",
     title: "SmartAttend",
   },
   formatDetection: {
@@ -19,7 +41,7 @@ export const viewport: Viewport = {
   initialScale: 1,
   maximumScale: 5,
   userScalable: true,
-  themeColor: "#020617",
+  themeColor: "#F7F7F5",
 };
 
 export default function RootLayout({
@@ -28,11 +50,13 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" className="dark">
-      <body className="min-h-screen bg-slate-950 text-slate-100 antialiased selection:bg-blue-600 selection:text-white">
+    <html
+      lang="en"
+      className={`${inter.variable} ${sourceSerif.variable} ${jetbrainsMono.variable}`}
+    >
+      <body className="min-h-screen bg-[#F7F7F5] text-stone-900 font-sans antialiased selection:bg-blue-900 selection:text-white">
         {children}
       </body>
     </html>
   );
 }
-

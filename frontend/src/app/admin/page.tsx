@@ -3,19 +3,12 @@
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
-  BarChart3,
-  BookOpen,
   CheckCircle2,
   Copy,
   Download,
   FileSpreadsheet,
   Loader2,
-  MailPlus,
   RefreshCw,
-  Settings,
-  ShieldAlert,
-  UserPlus,
-  Users,
 } from "lucide-react";
 import TenantNavbar from "@/components/TenantNavbar";
 import { AuthUser, fetchWithAuth, getStoredUser } from "@/config";
@@ -30,7 +23,6 @@ export default function InstitutionAdminPage() {
   const [msg, setMsg] = useState("");
   const [error, setError] = useState("");
 
-  // Data slices
   const [summary, setSummary] = useState<any>(null);
   const [instInfo, setInstInfo] = useState<any>(null);
   const [classes, setClasses] = useState<any[]>([]);
@@ -41,7 +33,6 @@ export default function InstitutionAdminPage() {
   const [jobs, setJobs] = useState<any[]>([]);
   const [auditLogs, setAuditLogs] = useState<any[]>([]);
 
-  // Invite & Manual onboarding forms
   const [inviteEmail, setInviteEmail] = useState("");
   const [inviteName, setInviteName] = useState("");
   const [inviteRole, setInviteRole] = useState("STUDENT");
@@ -55,13 +46,11 @@ export default function InstitutionAdminPage() {
   const [manClassId, setManClassId] = useState("");
   const [manEmpCode, setManEmpCode] = useState("");
 
-  // Bulk import state
   const [bulkType, setBulkType] = useState("STUDENT");
   const [bulkFile, setBulkFile] = useState<File | null>(null);
   const [bulkPreview, setBulkPreview] = useState<any>(null);
   const [bulkLoading, setBulkLoading] = useState(false);
 
-  // Academic creation state
   const [clsName, setClsName] = useState("");
   const [clsCode, setClsCode] = useState("");
   const [clsSem, setClsSem] = useState("I");
@@ -79,11 +68,10 @@ export default function InstitutionAdminPage() {
   const [ttEnd, setTtEnd] = useState("10:25");
   const [ttRoom, setTtRoom] = useState("101");
 
-  // Settings form
   const [setYear, setSetYear] = useState("2026-27");
   const [setThreshold, setSetThreshold] = useState(75);
-  const [setPrimary, setSetPrimary] = useState("#2563eb");
-  const [setAccent, setSetAccent] = useState("#4f46e5");
+  const [setPrimary, setSetPrimary] = useState("#1E3A8A");
+  const [setAccent, setSetAccent] = useState("#1D4ED8");
   const [setDuration, setSetDuration] = useState(10);
 
   const loadAll = useCallback(async () => {
@@ -127,8 +115,8 @@ export default function InstitutionAdminPage() {
         if (cur.settings) {
           setSetYear(cur.settings.academic_year || "2026-27");
           setSetThreshold(cur.settings.min_attendance_threshold ?? 75);
-          setSetPrimary(cur.settings.primary_color || "#2563eb");
-          setSetAccent(cur.settings.accent_color || "#4f46e5");
+          setSetPrimary(cur.settings.primary_color || "#1E3A8A");
+          setSetAccent(cur.settings.accent_color || "#1D4ED8");
           setSetDuration(cur.settings.default_session_duration_minutes ?? 10);
         }
       }
@@ -434,25 +422,28 @@ export default function InstitutionAdminPage() {
       ? `${window.location.origin}/invite?token=${encodeURIComponent(lastInviteToken)}`
       : "";
 
+  const inputCls =
+    "w-full px-3 py-2 rounded-md bg-white border border-stone-300 text-xs sm:text-sm text-stone-900 placeholder:text-stone-400 focus:outline-none focus:border-blue-900";
+
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100">
-      <TenantNavbar user={user} sectionTitle="Institution Administration" />
+    <div className="min-h-screen bg-[#F7F7F5] text-stone-900">
+      <TenantNavbar user={user} sectionTitle="Registrar & Admin" />
 
       <main className="max-w-7xl mx-auto px-4 sm:px-6 py-8 space-y-6">
-        <div className="flex flex-wrap items-center justify-between gap-4">
+        <div className="flex flex-wrap items-end justify-between gap-4 border-b border-stone-200 pb-5">
           <div>
-            <h1 className="text-2xl font-bold text-white">
-              {instInfo?.name || "Institution"} Admin Console
-            </h1>
-            <p className="text-sm text-slate-400">
-              Manage cohorts, invitations, bulk CSV/Excel onboarding, attendance reports, and governance policies.
+            <p className="text-xs font-medium uppercase tracking-wider text-stone-500">
+              Institution Workspace
             </p>
+            <h1 className="font-serif text-2xl sm:text-3xl font-medium text-stone-950 mt-0.5">
+              {instInfo?.name || "Institution"} Administration
+            </h1>
           </div>
           <div className="flex flex-wrap gap-2">
             <button
               type="button"
               onClick={() => handleDownloadReport("excel")}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-600 text-xs font-semibold text-white"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-emerald-700 hover:bg-emerald-800 text-xs font-medium text-white"
             >
               <Download className="w-3.5 h-3.5" />
               Export Excel
@@ -460,7 +451,7 @@ export default function InstitutionAdminPage() {
             <button
               type="button"
               onClick={() => handleDownloadReport("csv")}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-white hover:bg-stone-50 border border-stone-300 text-xs font-medium text-stone-700"
             >
               <Download className="w-3.5 h-3.5" />
               Export CSV
@@ -468,7 +459,7 @@ export default function InstitutionAdminPage() {
             <button
               type="button"
               onClick={loadAll}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs font-semibold text-slate-200"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-white hover:bg-stone-50 border border-stone-300 text-xs font-medium text-stone-700"
             >
               <RefreshCw className="w-3.5 h-3.5" />
               Refresh
@@ -477,100 +468,113 @@ export default function InstitutionAdminPage() {
         </div>
 
         {msg && (
-          <div className="p-3.5 rounded-xl bg-emerald-950/40 border border-emerald-500/40 text-emerald-200 text-sm">
+          <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-medium">
             {msg}
           </div>
         )}
         {error && (
-          <div className="p-3.5 rounded-xl bg-red-950/40 border border-red-500/40 text-red-200 text-sm">
+          <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-red-900 text-xs font-medium">
             {error}
           </div>
         )}
 
-        {/* Navigation Tabs */}
-        <div className="flex flex-wrap gap-2 border-b border-slate-800 pb-3">
+        {/* Underlined Tabs */}
+        <div className="flex flex-wrap gap-6 border-b border-stone-200 text-sm">
           {[
-            { id: "overview", label: "Overview & Reports", icon: BarChart3 },
-            { id: "onboarding", label: "Members & Invites", icon: Users },
-            { id: "bulk", label: "Bulk CSV / Excel Import", icon: FileSpreadsheet },
-            { id: "academics", label: "Classes & Timetable", icon: BookOpen },
-            { id: "settings", label: "Settings & Audit Logs", icon: Settings },
-          ].map((item) => {
-            const Icon = item.icon;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setTab(item.id as AdminTab)}
-                className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition ${
-                  tab === item.id
-                    ? "bg-blue-600 text-white"
-                    : "bg-slate-900 text-slate-400 hover:text-white"
-                }`}
-              >
-                <Icon className="w-4 h-4" />
-                {item.label}
-              </button>
-            );
-          })}
+            { id: "overview", label: "Overview & Reports" },
+            { id: "onboarding", label: "Members & Invites" },
+            { id: "bulk", label: "Bulk CSV / Excel" },
+            { id: "academics", label: "Classes & Timetable" },
+            { id: "settings", label: "Settings & Audit" },
+          ].map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => setTab(item.id as AdminTab)}
+              className={`pb-3 border-b-2 text-xs sm:text-sm font-medium transition ${
+                tab === item.id
+                  ? "border-blue-900 text-blue-950"
+                  : "border-transparent text-stone-500 hover:text-stone-800"
+              }`}
+            >
+              {item.label}
+            </button>
+          ))}
         </div>
 
         {loading ? (
           <div className="py-16 flex items-center justify-center">
-            <Loader2 className="w-6 h-6 animate-spin text-blue-500" />
+            <Loader2 className="w-5 h-5 animate-spin text-blue-900" />
           </div>
         ) : tab === "overview" ? (
           <div className="space-y-6">
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
-              <div className="p-4 rounded-2xl bg-slate-900 border border-slate-800">
-                <p className="text-xs text-slate-400">Students</p>
-                <p className="text-2xl font-bold text-white mt-1">{summary?.total_students ?? 0}</p>
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 bg-white border border-stone-200 rounded-xl divide-y sm:divide-y-0 sm:divide-x divide-stone-200">
+              <div className="p-4">
+                <p className="text-xs text-stone-500">Enrolled Students</p>
+                <p className="font-mono text-2xl font-bold text-stone-950 mt-1 tabular-nums">
+                  {summary?.total_students ?? 0}
+                </p>
               </div>
-              <div className="p-4 rounded-2xl bg-slate-900 border border-slate-800">
-                <p className="text-xs text-slate-400">Faculty</p>
-                <p className="text-2xl font-bold text-white mt-1">{summary?.total_faculty ?? 0}</p>
+              <div className="p-4">
+                <p className="text-xs text-stone-500">Faculty</p>
+                <p className="font-mono text-2xl font-bold text-stone-950 mt-1 tabular-nums">
+                  {summary?.total_faculty ?? 0}
+                </p>
               </div>
-              <div className="p-4 rounded-2xl bg-slate-900 border border-slate-800">
-                <p className="text-xs text-slate-400">Classes</p>
-                <p className="text-2xl font-bold text-blue-400 mt-1">{summary?.total_classes ?? 0}</p>
+              <div className="p-4">
+                <p className="text-xs text-stone-500">Classes</p>
+                <p className="font-mono text-2xl font-bold text-blue-900 mt-1 tabular-nums">
+                  {summary?.total_classes ?? 0}
+                </p>
               </div>
-              <div className="p-4 rounded-2xl bg-slate-900 border border-slate-800">
-                <p className="text-xs text-slate-400">Subjects</p>
-                <p className="text-2xl font-bold text-indigo-400 mt-1">{summary?.total_subjects ?? 0}</p>
+              <div className="p-4">
+                <p className="text-xs text-stone-500">Subjects</p>
+                <p className="font-mono text-2xl font-bold text-stone-950 mt-1 tabular-nums">
+                  {summary?.total_subjects ?? 0}
+                </p>
               </div>
-              <div className="p-4 rounded-2xl bg-slate-900 border border-slate-800">
-                <p className="text-xs text-slate-400">Class Attendance Avg</p>
-                <p className="text-2xl font-bold text-emerald-400 mt-1">
+              <div className="p-4">
+                <p className="text-xs text-stone-500">Attendance Average</p>
+                <p className="font-mono text-2xl font-bold text-emerald-700 mt-1 tabular-nums">
                   {summary?.overall_class_attendance ?? 0}%
                 </p>
               </div>
             </div>
 
-            <div className="p-6 rounded-2xl bg-slate-900 border border-slate-800 space-y-3">
-              <h2 className="font-bold text-white flex items-center gap-2 text-base">
-                <ShieldAlert className="w-4 h-4 text-amber-400" />
-                Below Minimum Threshold ({summary?.min_attendance_threshold ?? 75}%)
-              </h2>
+            <div className="bg-white border border-stone-200 rounded-xl overflow-hidden">
+              <div className="px-5 py-3.5 border-b border-stone-200 bg-stone-50/70">
+                <h2 className="font-semibold text-sm text-stone-900">
+                  Students Below Minimum Threshold ({summary?.min_attendance_threshold ?? 75}%)
+                </h2>
+              </div>
               {(summary?.low_attendance_students || []).length === 0 ? (
-                <p className="text-xs text-slate-400">No students currently flagged below threshold.</p>
+                <p className="p-5 text-xs text-stone-500">
+                  No students currently fall below the institutional threshold.
+                </p>
               ) : (
                 <div className="overflow-x-auto">
                   <table className="w-full text-xs text-left">
-                    <thead className="bg-slate-950 uppercase text-slate-400">
+                    <thead className="bg-stone-50 border-b border-stone-200 uppercase text-[11px] tracking-wider text-stone-500">
                       <tr>
-                        <th className="px-3 py-2">Roll No</th>
-                        <th className="px-3 py-2">Student</th>
-                        <th className="px-3 py-2">Enrollment</th>
-                        <th className="px-3 py-2">Attendance %</th>
+                        <th className="px-4 py-2.5">Roll No</th>
+                        <th className="px-4 py-2.5">Student</th>
+                        <th className="px-4 py-2.5">Enrollment</th>
+                        <th className="px-4 py-2.5 text-right">Attendance %</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-slate-800">
+                    <tbody className="divide-y divide-stone-100">
                       {summary.low_attendance_students.map((s: any, idx: number) => (
-                        <tr key={idx}>
-                          <td className="px-3 py-2 font-mono">{s.roll_no}</td>
-                          <td className="px-3 py-2 font-semibold text-white">{s.name}</td>
-                          <td className="px-3 py-2 font-mono text-slate-400">{s.enrollment_no}</td>
-                          <td className="px-3 py-2 text-amber-400 font-bold">{s.percentage}%</td>
+                        <tr key={idx} className="hover:bg-stone-50/70">
+                          <td className="px-4 py-2.5 font-mono text-stone-600 tabular-nums">
+                            {s.roll_no}
+                          </td>
+                          <td className="px-4 py-2.5 font-medium text-stone-900">{s.name}</td>
+                          <td className="px-4 py-2.5 font-mono text-stone-500 tabular-nums">
+                            {s.enrollment_no}
+                          </td>
+                          <td className="px-4 py-2.5 text-right font-mono font-semibold text-amber-700 tabular-nums">
+                            {s.percentage}%
+                          </td>
                         </tr>
                       ))}
                     </tbody>
@@ -582,15 +586,17 @@ export default function InstitutionAdminPage() {
         ) : tab === "onboarding" ? (
           <div className="space-y-6">
             {inviteUrl && (
-              <div className="p-4 rounded-2xl bg-blue-950/40 border border-blue-500/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="p-4 rounded-xl bg-blue-50 border border-blue-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div className="min-w-0">
-                  <p className="text-xs font-bold text-blue-300 uppercase">Generated Invitation Link</p>
-                  <p className="text-xs font-mono text-slate-200 truncate">{inviteUrl}</p>
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-blue-900">
+                    Generated Invitation Link
+                  </p>
+                  <p className="text-xs font-mono text-stone-800 truncate">{inviteUrl}</p>
                 </div>
                 <button
                   type="button"
                   onClick={() => navigator.clipboard.writeText(inviteUrl)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 text-xs font-semibold text-white shrink-0"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-blue-900 text-xs font-medium text-white shrink-0"
                 >
                   <Copy className="w-3.5 h-3.5" />
                   Copy Link
@@ -599,22 +605,18 @@ export default function InstitutionAdminPage() {
             )}
 
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-              {/* Issue Invitation */}
               <form
                 onSubmit={handleCreateInvite}
-                className="p-5 rounded-2xl bg-slate-900 border border-slate-800 space-y-3"
+                className="p-5 rounded-xl bg-white border border-stone-200 space-y-3"
               >
-                <h2 className="font-bold text-white flex items-center gap-2 text-base">
-                  <MailPlus className="w-4 h-4 text-blue-400" />
-                  Send Invitation
-                </h2>
+                <h2 className="font-semibold text-stone-900 text-sm">Send Invitation</h2>
                 <input
                   type="email"
                   required
                   value={inviteEmail}
                   onChange={(e) => setInviteEmail(e.target.value)}
                   placeholder="user@institution.edu"
-                  className="w-full px-3.5 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white"
+                  className={inputCls}
                 />
                 <div className="grid grid-cols-2 gap-3">
                   <input
@@ -622,12 +624,12 @@ export default function InstitutionAdminPage() {
                     value={inviteName}
                     onChange={(e) => setInviteName(e.target.value)}
                     placeholder="Full Name (optional)"
-                    className="px-3.5 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white"
+                    className={inputCls}
                   />
                   <select
                     value={inviteRole}
                     onChange={(e) => setInviteRole(e.target.value)}
-                    className="px-3.5 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white"
+                    className={inputCls}
                   >
                     <option value="STUDENT">STUDENT</option>
                     <option value="FACULTY">FACULTY</option>
@@ -636,21 +638,17 @@ export default function InstitutionAdminPage() {
                 </div>
                 <button
                   type="submit"
-                  className="w-full py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-xs font-semibold text-white"
+                  className="w-full py-2 rounded-md bg-blue-900 hover:bg-blue-950 text-xs font-medium text-white"
                 >
-                  Generate Secure Invite Token
+                  Issue Invite Token
                 </button>
               </form>
 
-              {/* Manual Profiled Onboarding */}
               <form
                 onSubmit={handleManualCreate}
-                className="p-5 rounded-2xl bg-slate-900 border border-slate-800 space-y-3"
+                className="p-5 rounded-xl bg-white border border-stone-200 space-y-3"
               >
-                <h2 className="font-bold text-white flex items-center gap-2 text-base">
-                  <UserPlus className="w-4 h-4 text-emerald-400" />
-                  Manual Roster Onboarding
-                </h2>
+                <h2 className="font-semibold text-stone-900 text-sm">Manual Roster Onboarding</h2>
                 <div className="grid grid-cols-2 gap-3">
                   <input
                     type="email"
@@ -658,7 +656,7 @@ export default function InstitutionAdminPage() {
                     value={manEmail}
                     onChange={(e) => setManEmail(e.target.value)}
                     placeholder="Email"
-                    className="px-3.5 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white"
+                    className={inputCls}
                   />
                   <input
                     type="text"
@@ -666,14 +664,14 @@ export default function InstitutionAdminPage() {
                     value={manName}
                     onChange={(e) => setManName(e.target.value)}
                     placeholder="Full Name"
-                    className="px-3.5 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white"
+                    className={inputCls}
                   />
                 </div>
                 <div className="grid grid-cols-3 gap-2">
                   <select
                     value={manRole}
                     onChange={(e) => setManRole(e.target.value)}
-                    className="px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white"
+                    className={inputCls}
                   >
                     <option value="STUDENT">STUDENT</option>
                     <option value="FACULTY">FACULTY</option>
@@ -686,14 +684,14 @@ export default function InstitutionAdminPage() {
                         value={manEnrollment}
                         onChange={(e) => setManEnrollment(e.target.value)}
                         placeholder="Enrollment No."
-                        className="px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white"
+                        className={inputCls}
                       />
                       <input
                         type="text"
                         value={manRoll}
                         onChange={(e) => setManRoll(e.target.value)}
                         placeholder="Roll No."
-                        className="px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white"
+                        className={inputCls}
                       />
                     </>
                   ) : (
@@ -702,7 +700,7 @@ export default function InstitutionAdminPage() {
                       value={manEmpCode}
                       onChange={(e) => setManEmpCode(e.target.value)}
                       placeholder="Employee Code"
-                      className="col-span-2 px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white"
+                      className={`col-span-2 ${inputCls}`}
                     />
                   )}
                 </div>
@@ -710,7 +708,7 @@ export default function InstitutionAdminPage() {
                   <select
                     value={manClassId}
                     onChange={(e) => setManClassId(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white"
+                    className={inputCls}
                   >
                     {classes.map((c) => (
                       <option key={c.id} value={c.id}>
@@ -721,51 +719,50 @@ export default function InstitutionAdminPage() {
                 )}
                 <button
                   type="submit"
-                  className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold text-white"
+                  className="w-full py-2 rounded-md bg-emerald-700 hover:bg-emerald-800 text-xs font-medium text-white"
                 >
                   Create Profile &amp; Issue Invite
                 </button>
               </form>
             </div>
 
-            {/* Members Table */}
-            <div className="rounded-2xl bg-slate-900 border border-slate-800 overflow-x-auto">
-              <div className="px-4 py-3 border-b border-slate-800 font-bold text-sm text-white">
+            <div className="rounded-xl bg-white border border-stone-200 overflow-x-auto">
+              <div className="px-4 py-3 border-b border-stone-200 bg-stone-50/70 font-semibold text-xs uppercase tracking-wider text-stone-600">
                 Institution Members ({members.length})
               </div>
               <table className="w-full text-xs text-left">
-                <thead className="bg-slate-950 uppercase text-slate-400">
+                <thead className="bg-stone-50 border-b border-stone-200 uppercase text-[11px] text-stone-500">
                   <tr>
-                    <th className="px-4 py-3">Name</th>
-                    <th className="px-4 py-3">Email</th>
-                    <th className="px-4 py-3">Role</th>
-                    <th className="px-4 py-3">Status</th>
-                    <th className="px-4 py-3 text-right">Governance</th>
+                    <th className="px-4 py-2.5">Name</th>
+                    <th className="px-4 py-2.5">Email</th>
+                    <th className="px-4 py-2.5">Role</th>
+                    <th className="px-4 py-2.5">Status</th>
+                    <th className="px-4 py-2.5 text-right">Action</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-800">
+                <tbody className="divide-y divide-stone-100">
                   {members.map((m) => (
-                    <tr key={m.membership_id} className="hover:bg-slate-800/30">
-                      <td className="px-4 py-2.5 font-semibold text-white">{m.full_name}</td>
-                      <td className="px-4 py-2.5 font-mono text-slate-300">{m.email}</td>
+                    <tr key={m.membership_id} className="hover:bg-stone-50/70">
+                      <td className="px-4 py-2.5 font-medium text-stone-900">{m.full_name}</td>
+                      <td className="px-4 py-2.5 font-mono text-stone-600">{m.email}</td>
                       <td className="px-4 py-2.5">
                         <select
                           aria-label={`Role for ${m.full_name}`}
                           value={m.role}
                           onChange={(e) => handleMemberRoleChange(m.membership_id, e.target.value)}
-                          className="px-2 py-1 rounded bg-slate-950 border border-slate-700 text-xs text-white"
+                          className="px-2 py-1 rounded bg-white border border-stone-300 text-xs text-stone-800"
                         >
                           <option value="STUDENT">STUDENT</option>
                           <option value="FACULTY">FACULTY</option>
                           <option value="INSTITUTION_ADMIN">INSTITUTION_ADMIN</option>
                         </select>
                       </td>
-                      <td className="px-4 py-2.5">
+                      <td className="px-4 py-2.5 font-mono">
                         <span
-                          className={`px-2 py-0.5 rounded font-semibold ${
+                          className={`px-2 py-0.5 rounded text-[11px] font-semibold ${
                             m.status === "ACTIVE"
-                              ? "bg-emerald-500/15 text-emerald-300"
-                              : "bg-red-500/15 text-red-300"
+                              ? "bg-emerald-50 text-emerald-800 border border-emerald-200"
+                              : "bg-red-50 text-red-800 border border-red-200"
                           }`}
                         >
                           {m.status}
@@ -775,7 +772,7 @@ export default function InstitutionAdminPage() {
                         <button
                           type="button"
                           onClick={() => handleMemberToggleStatus(m.membership_id, m.status)}
-                          className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200"
+                          className="px-2.5 py-1 rounded border border-stone-300 bg-white hover:bg-stone-50 text-stone-700"
                         >
                           {m.status === "ACTIVE" ? "Suspend" : "Reactivate"}
                         </button>
@@ -786,34 +783,33 @@ export default function InstitutionAdminPage() {
               </table>
             </div>
 
-            {/* Invites Table */}
-            <div className="rounded-2xl bg-slate-900 border border-slate-800 overflow-x-auto">
-              <div className="px-4 py-3 border-b border-slate-800 font-bold text-sm text-white">
+            <div className="rounded-xl bg-white border border-stone-200 overflow-x-auto">
+              <div className="px-4 py-3 border-b border-stone-200 bg-stone-50/70 font-semibold text-xs uppercase tracking-wider text-stone-600">
                 Invitations ({invites.length})
               </div>
               <table className="w-full text-xs text-left">
-                <thead className="bg-slate-950 uppercase text-slate-400">
+                <thead className="bg-stone-50 border-b border-stone-200 uppercase text-[11px] text-stone-500">
                   <tr>
-                    <th className="px-4 py-3">Email</th>
-                    <th className="px-4 py-3">Role</th>
-                    <th className="px-4 py-3">Status</th>
-                    <th className="px-4 py-3">Expires</th>
-                    <th className="px-4 py-3 text-right">Action</th>
+                    <th className="px-4 py-2.5">Email</th>
+                    <th className="px-4 py-2.5">Role</th>
+                    <th className="px-4 py-2.5">Status</th>
+                    <th className="px-4 py-2.5">Expires</th>
+                    <th className="px-4 py-2.5 text-right">Action</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-800">
+                <tbody className="divide-y divide-stone-100">
                   {invites.map((inv) => (
                     <tr key={inv.id}>
-                      <td className="px-4 py-2.5 font-mono text-white">{inv.email}</td>
-                      <td className="px-4 py-2.5">{inv.role}</td>
-                      <td className="px-4 py-2.5">{inv.status}</td>
-                      <td className="px-4 py-2.5 text-slate-400">{inv.expires_at}</td>
+                      <td className="px-4 py-2.5 font-mono text-stone-900">{inv.email}</td>
+                      <td className="px-4 py-2.5 font-mono">{inv.role}</td>
+                      <td className="px-4 py-2.5 font-mono">{inv.status}</td>
+                      <td className="px-4 py-2.5 font-mono text-stone-500">{inv.expires_at}</td>
                       <td className="px-4 py-2.5 text-right">
                         {inv.status === "PENDING" && (
                           <button
                             type="button"
                             onClick={() => handleRevokeInvite(inv.id)}
-                            className="px-2.5 py-1 rounded bg-red-950 text-red-300 border border-red-500/30"
+                            className="px-2.5 py-1 rounded border border-red-200 bg-red-50 hover:bg-red-100 text-red-800"
                           >
                             Revoke
                           </button>
@@ -827,20 +823,23 @@ export default function InstitutionAdminPage() {
           </div>
         ) : tab === "bulk" ? (
           <div className="space-y-6">
-            <div className="p-6 rounded-2xl bg-slate-900 border border-slate-800 space-y-4">
-              <h2 className="font-bold text-white text-base flex items-center gap-2">
-                <FileSpreadsheet className="w-5 h-5 text-emerald-400" />
-                Bulk CSV / Excel Onboarding
-              </h2>
-              <p className="text-xs text-slate-400">
-                Upload `.csv` or `.xlsx` files to validate headers and row schemas before committing idempotent invitations.
+            <div className="p-6 rounded-xl bg-white border border-stone-200 space-y-4">
+              <div className="flex items-center gap-2">
+                <FileSpreadsheet className="w-4 h-4 text-emerald-700" />
+                <h2 className="font-semibold text-stone-900 text-sm">
+                  Bulk CSV / Excel Onboarding
+                </h2>
+              </div>
+              <p className="text-xs text-stone-600">
+                Upload a `.csv` or `.xlsx` file to validate column headers and row values before
+                committing idempotent institutional invitations.
               </p>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <select
                   value={bulkType}
                   onChange={(e) => setBulkType(e.target.value)}
-                  className="px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white"
+                  className={inputCls}
                 >
                   <option value="STUDENT">STUDENT Roster</option>
                   <option value="FACULTY">FACULTY Roster</option>
@@ -854,16 +853,16 @@ export default function InstitutionAdminPage() {
                     setBulkFile(e.target.files?.[0] || null);
                     setBulkPreview(null);
                   }}
-                  className="sm:col-span-2 px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-300"
+                  className="sm:col-span-2 px-3 py-1.5 rounded-md bg-white border border-stone-300 text-xs text-stone-700"
                 />
               </div>
 
-              <div className="flex gap-3">
+              <div className="flex gap-2.5">
                 <button
                   type="button"
                   disabled={!bulkFile || bulkLoading}
                   onClick={handleBulkPreview}
-                  className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-xs font-semibold text-white"
+                  className="px-3.5 py-2 rounded-md border border-stone-300 bg-white hover:bg-stone-50 disabled:opacity-50 text-xs font-medium text-stone-800"
                 >
                   {bulkLoading ? "Validating..." : "1. Preview & Validate"}
                 </button>
@@ -871,7 +870,7 @@ export default function InstitutionAdminPage() {
                   type="button"
                   disabled={!bulkFile || bulkLoading}
                   onClick={handleBulkCommit}
-                  className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-xs font-semibold text-white inline-flex items-center gap-1.5"
+                  className="px-3.5 py-2 rounded-md bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-xs font-medium text-white inline-flex items-center gap-1.5"
                 >
                   <CheckCircle2 className="w-3.5 h-3.5" />
                   2. Commit Bulk Import
@@ -879,13 +878,13 @@ export default function InstitutionAdminPage() {
               </div>
 
               {bulkPreview && (
-                <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-2 text-xs">
-                  <p className="font-semibold text-white">
+                <div className="p-4 rounded-lg bg-stone-50 border border-stone-200 space-y-2 text-xs">
+                  <p className="font-semibold text-stone-900 tabular-nums">
                     Preview: {bulkPreview.total_rows} rows · {bulkPreview.valid_count} valid ·{" "}
                     {bulkPreview.error_count} errors
                   </p>
                   {bulkPreview.errors?.length > 0 && (
-                    <pre className="text-red-300 overflow-x-auto">
+                    <pre className="text-red-800 overflow-x-auto bg-white p-2 rounded border border-red-200">
                       {JSON.stringify(bulkPreview.errors.slice(0, 5), null, 2)}
                     </pre>
                   )}
@@ -893,30 +892,30 @@ export default function InstitutionAdminPage() {
               )}
             </div>
 
-            <div className="rounded-2xl bg-slate-900 border border-slate-800 overflow-x-auto">
-              <div className="px-4 py-3 border-b border-slate-800 font-bold text-sm text-white">
+            <div className="rounded-xl bg-white border border-stone-200 overflow-x-auto">
+              <div className="px-4 py-3 border-b border-stone-200 bg-stone-50/70 font-semibold text-xs uppercase tracking-wider text-stone-600">
                 Import Job History ({jobs.length})
               </div>
               <table className="w-full text-xs text-left">
-                <thead className="bg-slate-950 uppercase text-slate-400">
+                <thead className="bg-stone-50 border-b border-stone-200 uppercase text-[11px] text-stone-500">
                   <tr>
-                    <th className="px-4 py-3">File</th>
-                    <th className="px-4 py-3">Type</th>
-                    <th className="px-4 py-3">Status</th>
-                    <th className="px-4 py-3">Created</th>
-                    <th className="px-4 py-3">Skipped</th>
-                    <th className="px-4 py-3">Errors</th>
+                    <th className="px-4 py-2.5">File</th>
+                    <th className="px-4 py-2.5">Type</th>
+                    <th className="px-4 py-2.5">Status</th>
+                    <th className="px-4 py-2.5">Created</th>
+                    <th className="px-4 py-2.5">Skipped</th>
+                    <th className="px-4 py-2.5">Errors</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-800">
+                <tbody className="divide-y divide-stone-100 tabular-nums">
                   {jobs.map((j) => (
                     <tr key={j.job_id}>
-                      <td className="px-4 py-2.5 font-mono text-white">{j.filename}</td>
-                      <td className="px-4 py-2.5">{j.import_type}</td>
-                      <td className="px-4 py-2.5">{j.status}</td>
-                      <td className="px-4 py-2.5 text-emerald-400">{j.success_count}</td>
-                      <td className="px-4 py-2.5 text-slate-400">{j.skipped_count}</td>
-                      <td className="px-4 py-2.5 text-red-400">{j.error_count}</td>
+                      <td className="px-4 py-2.5 font-mono text-stone-900">{j.filename}</td>
+                      <td className="px-4 py-2.5 font-mono">{j.import_type}</td>
+                      <td className="px-4 py-2.5 font-mono">{j.status}</td>
+                      <td className="px-4 py-2.5 font-mono text-emerald-700">{j.success_count}</td>
+                      <td className="px-4 py-2.5 font-mono text-stone-500">{j.skipped_count}</td>
+                      <td className="px-4 py-2.5 font-mono text-red-700">{j.error_count}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -927,16 +926,16 @@ export default function InstitutionAdminPage() {
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
             <form
               onSubmit={handleCreateClass}
-              className="p-5 rounded-2xl bg-slate-900 border border-slate-800 space-y-3"
+              className="p-5 rounded-xl bg-white border border-stone-200 space-y-3"
             >
-              <h2 className="font-bold text-white text-sm">Create Class Cohort</h2>
+              <h2 className="font-semibold text-stone-900 text-sm">Create Class Cohort</h2>
               <input
                 type="text"
                 required
                 value={clsName}
                 onChange={(e) => setClsName(e.target.value)}
                 placeholder="Class Name (e.g. CSE-A)"
-                className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white"
+                className={inputCls}
               />
               <input
                 type="text"
@@ -944,7 +943,7 @@ export default function InstitutionAdminPage() {
                 value={clsCode}
                 onChange={(e) => setClsCode(e.target.value)}
                 placeholder="Unique Code (e.g. CSEA-2026)"
-                className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white"
+                className={inputCls}
               />
               <div className="grid grid-cols-2 gap-2">
                 <input
@@ -953,7 +952,7 @@ export default function InstitutionAdminPage() {
                   value={clsSem}
                   onChange={(e) => setClsSem(e.target.value)}
                   placeholder="Semester"
-                  className="px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white"
+                  className={inputCls}
                 />
                 <input
                   type="text"
@@ -961,12 +960,12 @@ export default function InstitutionAdminPage() {
                   value={clsRoom}
                   onChange={(e) => setClsRoom(e.target.value)}
                   placeholder="Room No."
-                  className="px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white"
+                  className={inputCls}
                 />
               </div>
               <button
                 type="submit"
-                className="w-full py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-xs font-semibold text-white"
+                className="w-full py-2 rounded-md bg-blue-900 hover:bg-blue-950 text-xs font-medium text-white"
               >
                 Add Class
               </button>
@@ -974,16 +973,16 @@ export default function InstitutionAdminPage() {
 
             <form
               onSubmit={handleCreateSubject}
-              className="p-5 rounded-2xl bg-slate-900 border border-slate-800 space-y-3"
+              className="p-5 rounded-xl bg-white border border-stone-200 space-y-3"
             >
-              <h2 className="font-bold text-white text-sm">Create Subject</h2>
+              <h2 className="font-semibold text-stone-900 text-sm">Create Subject</h2>
               <input
                 type="text"
                 required
                 value={subCode}
                 onChange={(e) => setSubCode(e.target.value)}
                 placeholder="Subject Code"
-                className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white"
+                className={inputCls}
               />
               <input
                 type="text"
@@ -991,19 +990,19 @@ export default function InstitutionAdminPage() {
                 value={subName}
                 onChange={(e) => setSubName(e.target.value)}
                 placeholder="Subject Name"
-                className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white"
+                className={inputCls}
               />
               <select
                 value={subType}
                 onChange={(e) => setSubType(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white"
+                className={inputCls}
               >
                 <option value="THEORY">THEORY</option>
                 <option value="LAB">LAB</option>
               </select>
               <button
                 type="submit"
-                className="w-full py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-xs font-semibold text-white"
+                className="w-full py-2 rounded-md bg-blue-900 hover:bg-blue-950 text-xs font-medium text-white"
               >
                 Add Subject
               </button>
@@ -1011,13 +1010,13 @@ export default function InstitutionAdminPage() {
 
             <form
               onSubmit={handleCreateTimetable}
-              className="p-5 rounded-2xl bg-slate-900 border border-slate-800 space-y-3"
+              className="p-5 rounded-xl bg-white border border-stone-200 space-y-3"
             >
-              <h2 className="font-bold text-white text-sm">Add Timetable Slot</h2>
+              <h2 className="font-semibold text-stone-900 text-sm">Add Timetable Slot</h2>
               <select
                 value={ttClassId}
                 onChange={(e) => setTtClassId(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white"
+                className={inputCls}
               >
                 {classes.map((c) => (
                   <option key={c.id} value={c.id}>
@@ -1028,7 +1027,7 @@ export default function InstitutionAdminPage() {
               <select
                 value={ttSubjectId}
                 onChange={(e) => setTtSubjectId(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white"
+                className={inputCls}
               >
                 {subjects.map((s) => (
                   <option key={s.id} value={s.id}>
@@ -1039,7 +1038,7 @@ export default function InstitutionAdminPage() {
               <select
                 value={ttFacultyId}
                 onChange={(e) => setTtFacultyId(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white"
+                className={inputCls}
               >
                 {facultyList.map((f) => (
                   <option key={f.id} value={f.id}>
@@ -1051,7 +1050,7 @@ export default function InstitutionAdminPage() {
                 <select
                   value={ttDay}
                   onChange={(e) => setTtDay(Number(e.target.value))}
-                  className="px-2 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white"
+                  className={inputCls}
                 >
                   <option value={0}>Mon</option>
                   <option value={1}>Tue</option>
@@ -1064,13 +1063,13 @@ export default function InstitutionAdminPage() {
                   type="text"
                   value={ttStart}
                   onChange={(e) => setTtStart(e.target.value)}
-                  className="px-2 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white"
+                  className={inputCls}
                 />
                 <input
                   type="text"
                   value={ttEnd}
                   onChange={(e) => setTtEnd(e.target.value)}
-                  className="px-2 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white"
+                  className={inputCls}
                 />
               </div>
               <input
@@ -1078,11 +1077,11 @@ export default function InstitutionAdminPage() {
                 value={ttRoom}
                 onChange={(e) => setTtRoom(e.target.value)}
                 placeholder="Room"
-                className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white"
+                className={inputCls}
               />
               <button
                 type="submit"
-                className="w-full py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold text-white"
+                className="w-full py-2 rounded-md bg-emerald-700 hover:bg-emerald-800 text-xs font-medium text-white"
               >
                 Create Timetable Entry
               </button>
@@ -1092,74 +1091,86 @@ export default function InstitutionAdminPage() {
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
             <form
               onSubmit={handleSaveSettings}
-              className="lg:col-span-5 p-6 rounded-2xl bg-slate-900 border border-slate-800 space-y-4"
+              className="lg:col-span-5 p-6 rounded-xl bg-white border border-stone-200 space-y-4"
             >
-              <h2 className="font-bold text-white text-base">Institution Branding &amp; Policies</h2>
+              <h2 className="font-semibold text-stone-900 text-sm">
+                Institution Branding &amp; Policies
+              </h2>
               <div>
-                <label className="block text-xs text-slate-400 mb-1">Academic Year</label>
+                <label className="block text-xs font-medium text-stone-700 mb-1">
+                  Academic Year
+                </label>
                 <input
                   type="text"
                   value={setYear}
                   onChange={(e) => setSetYear(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white"
+                  className={inputCls}
                 />
               </div>
               <div>
-                <label className="block text-xs text-slate-400 mb-1">Minimum Attendance Threshold (%)</label>
+                <label className="block text-xs font-medium text-stone-700 mb-1">
+                  Minimum Attendance Threshold (%)
+                </label>
                 <input
                   type="number"
                   min={0}
                   max={100}
                   value={setThreshold}
                   onChange={(e) => setSetThreshold(Number(e.target.value))}
-                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white"
+                  className={inputCls}
                 />
               </div>
               <div>
-                <label className="block text-xs text-slate-400 mb-1">Default Session Duration (minutes)</label>
+                <label className="block text-xs font-medium text-stone-700 mb-1">
+                  Default Session Duration (minutes)
+                </label>
                 <input
                   type="number"
                   min={1}
                   max={120}
                   value={setDuration}
                   onChange={(e) => setSetDuration(Number(e.target.value))}
-                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white"
+                  className={inputCls}
                 />
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs text-slate-400 mb-1">Primary Color</label>
+                  <label className="block text-xs font-medium text-stone-700 mb-1">
+                    Primary Color
+                  </label>
                   <input
                     type="text"
                     value={setPrimary}
                     onChange={(e) => setSetPrimary(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs font-mono text-white"
+                    className={`${inputCls} font-mono`}
                   />
                 </div>
                 <div>
-                  <label className="block text-xs text-slate-400 mb-1">Accent Color</label>
+                  <label className="block text-xs font-medium text-stone-700 mb-1">
+                    Accent Color
+                  </label>
                   <input
                     type="text"
                     value={setAccent}
                     onChange={(e) => setSetAccent(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs font-mono text-white"
+                    className={`${inputCls} font-mono`}
                   />
                 </div>
               </div>
               <button
                 type="submit"
-                className="w-full py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-xs font-semibold text-white"
+                className="w-full py-2 rounded-md bg-blue-900 hover:bg-blue-950 text-xs font-medium text-white"
               >
                 Save Institution Settings
               </button>
             </form>
 
-            <div className="lg:col-span-7 rounded-2xl bg-slate-900 border border-slate-800 overflow-x-auto">
-              <div className="px-4 py-3 border-b border-slate-800 font-bold text-sm text-white">
+            <div className="lg:col-span-7 rounded-xl bg-white border border-stone-200 overflow-x-auto">
+              <div className="px-4 py-3 border-b border-stone-200 bg-stone-50/70 font-semibold text-xs uppercase tracking-wider text-stone-600">
                 Institution Audit Trail ({auditLogs.length})
               </div>
               <table className="w-full text-xs text-left">
-                <thead className="bg-slate-950 uppercase text-slate-400">
+                <thead className="bg-stone-50 border-b border-stone-200 uppercase text-[11px] text-stone-500">
                   <tr>
                     <th className="px-4 py-2.5">Timestamp</th>
                     <th className="px-4 py-2.5">Actor</th>
@@ -1167,13 +1178,17 @@ export default function InstitutionAdminPage() {
                     <th className="px-4 py-2.5">Details</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-800">
+                <tbody className="divide-y divide-stone-100">
                   {auditLogs.map((l) => (
                     <tr key={l.id}>
-                      <td className="px-4 py-2 text-slate-400 font-mono whitespace-nowrap">{l.timestamp}</td>
-                      <td className="px-4 py-2 text-white">{l.user_name}</td>
-                      <td className="px-4 py-2 text-blue-300 font-semibold">{l.action}</td>
-                      <td className="px-4 py-2 text-slate-300">{l.details}</td>
+                      <td className="px-4 py-2 text-stone-500 font-mono whitespace-nowrap tabular-nums">
+                        {l.timestamp}
+                      </td>
+                      <td className="px-4 py-2 text-stone-900">{l.user_name}</td>
+                      <td className="px-4 py-2 font-mono text-blue-900 font-semibold">
+                        {l.action}
+                      </td>
+                      <td className="px-4 py-2 text-stone-600">{l.details}</td>
                     </tr>
                   ))}
                 </tbody>

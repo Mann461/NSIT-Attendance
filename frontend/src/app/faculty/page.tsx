@@ -7,13 +7,11 @@ import {
   Calendar,
   CheckCircle2,
   Clock,
-  KeyRound,
   Loader2,
   Maximize2,
   Play,
   RefreshCw,
   RotateCcw,
-  ShieldCheck,
   Smartphone,
   StopCircle,
   XCircle,
@@ -49,6 +47,25 @@ export default function FacultyPortalPage() {
   const fetchingQrRef = useRef(false);
   const qrTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  const loadSessionByToken = useCallback(async (tokenOrId: string | number) => {
+    const res = await fetchWithAuth(`/api/v1/attendance/session/${tokenOrId}/details`);
+    if (res.ok) {
+      const details = await res.json();
+      setActiveSession(details);
+      if (details.status === "ACTIVE" && details.rotating_token) {
+        setLiveWindow({
+          rotating_token: details.rotating_token,
+          presence_code: details.presence_code,
+          window_index: details.window_index,
+          window_seconds: details.window_seconds || 15,
+          seconds_remaining: details.seconds_remaining ?? 15,
+          fetched_at_ms: Date.now(),
+        });
+        setSecondsLeft(details.seconds_remaining ?? 15);
+      }
+    }
+  }, []);
+
   const fetchSchedule = useCallback(
     async (dateStr = selectedDate) => {
       setLoading(true);
@@ -72,7 +89,6 @@ export default function FacultyPortalPage() {
         const lecs = data.lectures || [];
         setLectures(lecs);
 
-        // If an active session exists in today's schedule, auto-attach its details
         const running = lecs.find(
           (l: any) => l.session_status === "ACTIVE" && l.active_session_token
         );
@@ -85,27 +101,8 @@ export default function FacultyPortalPage() {
         setLoading(false);
       }
     },
-    [selectedDate, router, activeSession]
+    [selectedDate, router, activeSession, loadSessionByToken]
   );
-
-  const loadSessionByToken = useCallback(async (tokenOrId: string | number) => {
-    const res = await fetchWithAuth(`/api/v1/attendance/session/${tokenOrId}/details`);
-    if (res.ok) {
-      const details = await res.json();
-      setActiveSession(details);
-      if (details.status === "ACTIVE" && details.rotating_token) {
-        setLiveWindow({
-          rotating_token: details.rotating_token,
-          presence_code: details.presence_code,
-          window_index: details.window_index,
-          window_seconds: details.window_seconds || 15,
-          seconds_remaining: details.seconds_remaining ?? 15,
-          fetched_at_ms: Date.now(),
-        });
-        setSecondsLeft(details.seconds_remaining ?? 15);
-      }
-    }
-  }, []);
 
   const syncRotatingWindow = useCallback(async (sessionId: number) => {
     if (fetchingQrRef.current) return;
@@ -234,7 +231,7 @@ export default function FacultyPortalPage() {
         setError(data.detail || "Unable to start attendance session.");
         return;
       }
-      setMsg("15-second synchronized QR attendance session active.");
+      setMsg("15-second synchronized QR session started.");
       await loadSessionByToken(data.session_id);
       await fetchSchedule(selectedDate);
     } finally {
@@ -304,93 +301,97 @@ export default function FacultyPortalPage() {
   };
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100">
-      <TenantNavbar user={user} sectionTitle="Faculty Classroom Console" />
+    <div className="min-h-screen bg-[#F7F7F5] text-stone-900">
+      <TenantNavbar user={user} sectionTitle="Faculty Console" />
 
       <main className="max-w-7xl mx-auto px-4 sm:px-6 py-8 space-y-6">
-        <div className="flex flex-wrap items-center justify-between gap-4">
+        <div className="flex flex-wrap items-end justify-between gap-4 border-b border-stone-200 pb-5">
           <div>
-            <h1 className="text-2xl font-bold text-white">Live Classroom Attendance</h1>
-            <p className="text-sm text-slate-400">
-              Launch synchronized 15-second rotating QR sessions and manage class verification rosters.
+            <p className="text-xs font-medium uppercase tracking-wider text-stone-500">
+              Classroom Sessions &amp; Roster Verification
             </p>
+            <h1 className="font-serif text-2xl sm:text-3xl font-medium text-stone-950 mt-0.5">
+              Faculty Schedule
+            </h1>
           </div>
-          <div className="flex items-center gap-2">
-            <Calendar className="w-4 h-4 text-slate-400" />
-            <input
-              type="date"
-              value={selectedDate}
-              onChange={(e) => setSelectedDate(e.target.value)}
-              className="px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white"
-            />
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-white border border-stone-300">
+              <Calendar className="w-3.5 h-3.5 text-stone-500" />
+              <input
+                type="date"
+                value={selectedDate}
+                onChange={(e) => setSelectedDate(e.target.value)}
+                className="text-xs text-stone-800 bg-transparent focus:outline-none"
+              />
+            </div>
             <select
               aria-label="Default session duration minutes"
               value={durationMins}
               onChange={(e) => setDurationMins(Number(e.target.value))}
-              className="px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white"
+              className="px-2.5 py-1.5 rounded-md bg-white border border-stone-300 text-xs text-stone-800"
             >
-              <option value={5}>5 min window</option>
-              <option value={10}>10 min window</option>
-              <option value={15}>15 min window</option>
-              <option value={30}>30 min window</option>
+              <option value={5}>5 min session</option>
+              <option value={10}>10 min session</option>
+              <option value={15}>15 min session</option>
+              <option value={30}>30 min session</option>
             </select>
           </div>
         </div>
 
         {msg && (
-          <div className="p-3.5 rounded-xl bg-emerald-950/40 border border-emerald-500/40 text-emerald-200 text-sm">
+          <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-medium">
             {msg}
           </div>
         )}
         {error && (
-          <div className="p-3.5 rounded-xl bg-red-950/40 border border-red-500/40 text-red-200 text-sm">
+          <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-red-900 text-xs font-medium">
             {error}
           </div>
         )}
 
-        {/* Active Live Attendance Stage */}
+        {/* Active Live Attendance Session */}
         {activeSession && (
-          <section className="p-6 rounded-3xl bg-slate-900 border border-slate-800 shadow-2xl space-y-6">
-            <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 pb-4">
+          <section className="bg-white border border-stone-200 rounded-xl shadow-sm overflow-hidden">
+            <div className="px-6 py-4 border-b border-stone-200 bg-stone-50/70 flex flex-wrap items-center justify-between gap-4">
               <div>
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2.5">
                   <span
-                    className={`px-2.5 py-0.5 rounded-full text-xs font-bold ${
+                    className={`px-2 py-0.5 rounded font-mono text-[11px] font-semibold border ${
                       activeSession.status === "ACTIVE"
-                        ? "bg-emerald-500/15 text-emerald-300 border border-emerald-500/30"
-                        : "bg-slate-800 text-slate-300"
+                        ? "bg-emerald-50 text-emerald-800 border-emerald-200"
+                        : "bg-stone-100 text-stone-600 border-stone-200"
                     }`}
                   >
                     {activeSession.status}
                   </span>
-                  <h2 className="text-xl font-bold text-white">
+                  <h2 className="text-base font-semibold text-stone-950">
                     {activeSession.lecture?.subject_code} · {activeSession.lecture?.subject_name}
                   </h2>
                 </div>
-                <p className="text-xs text-slate-400 mt-1">
-                  {activeSession.lecture?.class_name} · Room {activeSession.lecture?.room} · Present{" "}
-                  <span className="text-emerald-400 font-bold">
+                <p className="text-xs text-stone-500 mt-1 tabular-nums">
+                  {activeSession.lecture?.class_name} · Room {activeSession.lecture?.room} ·{" "}
+                  <span className="font-semibold text-stone-900">
                     {activeSession.stats?.present_count ?? 0} / {activeSession.stats?.total_students ?? 0}
                   </span>{" "}
-                  ({activeSession.stats?.percentage ?? 0}%)
+                  present ({activeSession.stats?.percentage ?? 0}%)
                 </p>
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
                 <Link
                   href={`/faculty/projector/${activeSession.session_id}`}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-blue-900 hover:bg-blue-950 text-white text-xs font-medium"
                 >
-                  <Maximize2 className="w-4 h-4" />
+                  <Maximize2 className="w-3.5 h-3.5" />
                   Projector View
                 </Link>
                 {activeSession.status === "ACTIVE" && (
                   <button
                     type="button"
                     onClick={handleCloseSession}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs font-semibold"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-red-700 hover:bg-red-800 text-white text-xs font-medium"
                   >
-                    <StopCircle className="w-4 h-4" />
+                    <StopCircle className="w-3.5 h-3.5" />
                     Close Session
                   </button>
                 )}
@@ -398,106 +399,107 @@ export default function FacultyPortalPage() {
             </div>
 
             {activeSession.status === "ACTIVE" && (
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
+              <div className="p-6 border-b border-stone-200 grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
                 <div className="lg:col-span-5 flex flex-col items-center">
                   <AttendanceQRCode
                     token={liveWindow?.rotating_token}
-                    size={240}
+                    size={220}
                     showLink={true}
                     secondsRemaining={secondsLeft}
                     windowSeconds={liveWindow?.window_seconds || 15}
                     windowIndex={liveWindow?.window_index}
+                    theme="light"
                   />
                 </div>
 
                 <div className="lg:col-span-7 space-y-4">
-                  <div className="p-5 rounded-2xl bg-slate-950 border border-indigo-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div className="p-5 rounded-lg bg-stone-50 border border-stone-200 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                     <div>
-                      <p className="text-xs font-semibold uppercase tracking-wider text-indigo-300 flex items-center gap-1.5">
-                        <KeyRound className="w-3.5 h-3.5" />
-                        Synchronized 15s Classroom Code
+                      <p className="text-[11px] font-semibold uppercase tracking-wider text-stone-500">
+                        Synchronized Classroom Code
                       </p>
-                      <p className="text-4xl font-black font-mono tracking-[0.25em] text-white mt-1.5">
+                      <p className="font-mono text-4xl font-bold tracking-[0.25em] text-stone-950 tabular-nums mt-1">
                         {liveWindow?.presence_code || "----"}
                       </p>
-                      <p className="text-xs text-slate-400 mt-1 flex items-center gap-1">
-                        <Clock className="w-3.5 h-3.5 text-amber-400" />
-                        Next synchronized QR &amp; code rotation in {Math.max(0, Math.ceil(secondsLeft))}s
+                      <p className="text-xs text-stone-500 mt-1.5 flex items-center gap-1 tabular-nums">
+                        <Clock className="w-3.5 h-3.5 text-stone-400" />
+                        Next rotation in {Math.max(0, Math.ceil(secondsLeft))}s
                       </p>
                     </div>
                     <button
                       type="button"
                       onClick={handleRotateCodeNow}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-white shrink-0"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-white hover:bg-stone-100 border border-stone-300 text-xs font-medium text-stone-800 shrink-0"
                     >
                       <RotateCcw className="w-3.5 h-3.5" />
                       Rotate Code
                     </button>
                   </div>
 
-                  <div className="p-4 rounded-2xl bg-slate-950/70 border border-slate-800 text-xs text-slate-300 flex items-start gap-2.5">
-                    <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
-                    <span>
-                      Students must scan the active 15-second QR token from their enrolled device and enter the
-                      matching classroom code above. Static screenshots and untrusted devices are blocked and audited.
-                    </span>
-                  </div>
+                  <p className="text-xs text-stone-600 leading-relaxed">
+                    Students must scan the current 15-second QR token from their registered
+                    device and enter the 4-digit classroom code above.
+                  </p>
                 </div>
               </div>
             )}
 
             {/* Roster Table */}
-            <div className="overflow-x-auto rounded-2xl border border-slate-800">
+            <div className="overflow-x-auto">
               <table className="w-full text-xs text-left">
-                <thead className="bg-slate-950 uppercase text-slate-400">
+                <thead className="bg-stone-50 border-b border-stone-200 uppercase text-[11px] tracking-wider text-stone-500">
                   <tr>
-                    <th className="px-4 py-3">Roll No</th>
-                    <th className="px-4 py-3">Student</th>
-                    <th className="px-4 py-3">Enrollment</th>
-                    <th className="px-4 py-3">Status</th>
-                    <th className="px-4 py-3">Source</th>
-                    <th className="px-4 py-3 text-right">Actions</th>
+                    <th className="px-4 py-2.5">Roll No</th>
+                    <th className="px-4 py-2.5">Student</th>
+                    <th className="px-4 py-2.5">Enrollment</th>
+                    <th className="px-4 py-2.5">Status</th>
+                    <th className="px-4 py-2.5">Source</th>
+                    <th className="px-4 py-2.5 text-right">Actions</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-800 bg-slate-950/40">
+                <tbody className="divide-y divide-stone-100">
                   {(activeSession.students || []).map((st: any) => (
-                    <tr key={st.id} className="hover:bg-slate-800/40">
-                      <td className="px-4 py-2.5 font-mono text-slate-300">{st.roll_no}</td>
-                      <td className="px-4 py-2.5 font-semibold text-white">{st.name}</td>
-                      <td className="px-4 py-2.5 font-mono text-slate-400">{st.enrollment_no}</td>
+                    <tr key={st.id} className="hover:bg-stone-50/70">
+                      <td className="px-4 py-2.5 font-mono text-stone-600 tabular-nums">
+                        {st.roll_no}
+                      </td>
+                      <td className="px-4 py-2.5 font-medium text-stone-900">{st.name}</td>
+                      <td className="px-4 py-2.5 font-mono text-stone-500 tabular-nums">
+                        {st.enrollment_no}
+                      </td>
                       <td className="px-4 py-2.5">
                         <span
-                          className={`px-2 py-0.5 rounded font-semibold ${
+                          className={`px-2 py-0.5 rounded font-mono text-[11px] font-semibold ${
                             st.status === "PRESENT"
-                              ? "bg-emerald-500/15 text-emerald-300"
+                              ? "bg-emerald-50 text-emerald-800 border border-emerald-200"
                               : st.status === "ABSENT"
-                              ? "bg-red-500/15 text-red-300"
-                              : "bg-slate-800 text-slate-400"
+                              ? "bg-red-50 text-red-800 border border-red-200"
+                              : "bg-stone-100 text-stone-600"
                           }`}
                         >
                           {st.status}
                         </span>
                       </td>
-                      <td className="px-4 py-2.5 text-slate-400">{st.source}</td>
+                      <td className="px-4 py-2.5 text-stone-500">{st.source}</td>
                       <td className="px-4 py-2.5 text-right space-x-1.5 whitespace-nowrap">
                         <button
                           type="button"
                           onClick={() => handleManualOverride(st.id, "PRESENT")}
-                          className="px-2 py-1 rounded bg-emerald-950 hover:bg-emerald-900 text-emerald-300 border border-emerald-500/30"
+                          className="px-2 py-1 rounded border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 font-medium"
                         >
                           Present
                         </button>
                         <button
                           type="button"
                           onClick={() => handleManualOverride(st.id, "ABSENT")}
-                          className="px-2 py-1 rounded bg-red-950 hover:bg-red-900 text-red-300 border border-red-500/30"
+                          className="px-2 py-1 rounded border border-red-200 bg-red-50 hover:bg-red-100 text-red-900 font-medium"
                         >
                           Absent
                         </button>
                         <button
                           type="button"
                           onClick={() => handleResetDevice(st.id, st.name)}
-                          className="inline-flex items-center gap-1 px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200"
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded border border-stone-300 bg-white hover:bg-stone-50 text-stone-700"
                           title="Authorize trusted device reset"
                         >
                           <Smartphone className="w-3 h-3" />
@@ -515,11 +517,13 @@ export default function FacultyPortalPage() {
         {/* Scheduled Lectures */}
         <section className="space-y-3">
           <div className="flex items-center justify-between">
-            <h2 className="text-lg font-bold text-white">Scheduled Lectures ({selectedDate})</h2>
+            <h2 className="text-sm font-semibold uppercase tracking-wider text-stone-700">
+              Lectures on {selectedDate}
+            </h2>
             <button
               type="button"
               onClick={() => fetchSchedule(selectedDate)}
-              className="inline-flex items-center gap-1.5 text-xs text-slate-400 hover:text-white"
+              className="inline-flex items-center gap-1 text-xs font-medium text-stone-600 hover:text-stone-900"
             >
               <RefreshCw className="w-3.5 h-3.5" />
               Reload
@@ -527,11 +531,11 @@ export default function FacultyPortalPage() {
           </div>
 
           {loading ? (
-            <div className="py-10 flex items-center justify-center">
-              <Loader2 className="w-6 h-6 animate-spin text-blue-500" />
+            <div className="py-12 flex items-center justify-center">
+              <Loader2 className="w-5 h-5 animate-spin text-blue-900" />
             </div>
           ) : lectures.length === 0 ? (
-            <div className="p-8 rounded-2xl bg-slate-900 border border-slate-800 text-center text-sm text-slate-400">
+            <div className="p-8 rounded-xl bg-white border border-stone-200 text-center text-sm text-stone-500">
               No lectures scheduled on {selectedDate}.
             </div>
           ) : (
@@ -539,29 +543,30 @@ export default function FacultyPortalPage() {
               {lectures.map((lec: any) => (
                 <div
                   key={lec.id}
-                  className="p-5 rounded-2xl bg-slate-900 border border-slate-800 flex flex-col justify-between gap-4"
+                  className="p-5 rounded-xl bg-white border border-stone-200 flex flex-col justify-between gap-4"
                 >
                   <div className="space-y-1">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-mono text-blue-400">{lec.subject_code}</span>
-                      <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-slate-800 text-slate-300">
+                      <span className="text-xs font-mono text-stone-500">{lec.subject_code}</span>
+                      <span className="text-[11px] font-mono px-2 py-0.5 rounded border border-stone-200 bg-stone-50 text-stone-700">
                         {lec.status}
                       </span>
                     </div>
-                    <h3 className="font-bold text-white">{lec.subject_name}</h3>
-                    <p className="text-xs text-slate-400">
-                      {lec.scheduled_start} - {lec.scheduled_end} · Room {lec.room} · {lec.faculty_name}
+                    <h3 className="font-semibold text-stone-900 text-base">{lec.subject_name}</h3>
+                    <p className="text-xs text-stone-500">
+                      {lec.scheduled_start} – {lec.scheduled_end} · Room {lec.room} ·{" "}
+                      {lec.faculty_name}
                     </p>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
                     {lec.status === "SCHEDULED" && (
                       <>
                         <button
                           type="button"
                           disabled={busyId === lec.id}
                           onClick={() => handleConfirmLecture(lec.id, "CONFIRMED")}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-xs font-semibold text-white"
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-blue-900 hover:bg-blue-950 text-xs font-medium text-white"
                         >
                           <CheckCircle2 className="w-3.5 h-3.5" />
                           Confirm
@@ -570,7 +575,7 @@ export default function FacultyPortalPage() {
                           type="button"
                           disabled={busyId === lec.id}
                           onClick={() => handleConfirmLecture(lec.id, "CANCELLED")}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-300"
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-stone-300 bg-white hover:bg-stone-50 text-xs font-medium text-stone-700"
                         >
                           <XCircle className="w-3.5 h-3.5" />
                           Cancel
@@ -583,10 +588,12 @@ export default function FacultyPortalPage() {
                         type="button"
                         disabled={busyId === lec.id}
                         onClick={() => handleStartSession(lec.id)}
-                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold text-white"
+                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-md bg-emerald-700 hover:bg-emerald-800 text-xs font-medium text-white"
                       >
                         <Play className="w-3.5 h-3.5" />
-                        {lec.session_status === "ACTIVE" ? "Open Live Session" : "Start 15s QR Session"}
+                        {lec.session_status === "ACTIVE"
+                          ? "Resume Live Session"
+                          : "Start 15s QR Session"}
                       </button>
                     )}
 
@@ -594,7 +601,7 @@ export default function FacultyPortalPage() {
                       <button
                         type="button"
                         onClick={() => loadSessionByToken(lec.active_session_token)}
-                        className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200"
+                        className="px-3 py-1.5 rounded-md border border-stone-300 bg-white hover:bg-stone-50 text-xs font-medium text-stone-700"
                       >
                         View Roster
                       </button>

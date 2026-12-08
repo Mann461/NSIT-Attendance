@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import QRCode from "qrcode";
-import { Check, Copy, ExternalLink, QrCode as QrIcon, ShieldCheck } from "lucide-react";
+import { Check, Copy, ExternalLink, QrCode as QrIcon } from "lucide-react";
 
 interface AttendanceQRCodeProps {
   token?: string;
@@ -11,15 +11,17 @@ interface AttendanceQRCodeProps {
   secondsRemaining?: number | null;
   windowSeconds?: number;
   windowIndex?: number | null;
+  theme?: "light" | "dark";
 }
 
 export default function AttendanceQRCode({
   token,
-  size = 260,
+  size = 240,
   showLink = true,
   secondsRemaining = null,
   windowSeconds = 15,
   windowIndex = null,
+  theme = "light",
 }: AttendanceQRCodeProps) {
   const [dataUrl, setDataUrl] = useState<string>("");
   const [scanUrl, setScanUrl] = useState<string>("");
@@ -42,7 +44,7 @@ export default function AttendanceQRCode({
       width: size * 2,
       margin: 2,
       color: {
-        dark: "#090d16",
+        dark: "#111827",
         light: "#ffffff",
       },
       errorCorrectionLevel: "H",
@@ -58,13 +60,17 @@ export default function AttendanceQRCode({
     setTimeout(() => setCopied(false), 2000);
   };
 
+  const isDark = theme === "dark";
+
   if (!token) {
     return (
       <div
-        className="flex items-center justify-center bg-slate-100 dark:bg-slate-800 rounded-2xl animate-pulse"
+        className={`flex items-center justify-center rounded-xl border ${
+          isDark ? "bg-slate-900 border-slate-700" : "bg-stone-100 border-stone-200"
+        }`}
         style={{ width: size, height: size }}
       >
-        <QrIcon className="w-12 h-12 text-slate-400" />
+        <QrIcon className={`w-10 h-10 ${isDark ? "text-slate-600" : "text-stone-400"}`} />
       </div>
     );
   }
@@ -74,41 +80,64 @@ export default function AttendanceQRCode({
       ? Math.max(0, Math.min(100, (secondsRemaining / windowSeconds) * 100))
       : null;
 
+  const isExpiringSoon = secondsRemaining !== null && secondsRemaining <= 3;
+
   return (
     <div className="flex flex-col items-center w-full">
-      <div className="bg-white p-3 sm:p-4 rounded-2xl shadow-xl border-2 border-slate-200 flex flex-col items-center justify-center">
+      <div
+        className={`bg-white p-3 rounded-xl border shadow-sm flex items-center justify-center ${
+          isDark ? "border-slate-700" : "border-stone-200"
+        }`}
+      >
         {dataUrl ? (
           <img
             src={dataUrl}
             alt="Live Attendance QR Code"
-            className="rounded-xl object-contain select-none"
+            className="rounded-md object-contain select-none"
             style={{ width: size, height: size }}
           />
         ) : (
           <div
-            className="flex items-center justify-center bg-slate-100 rounded-xl animate-pulse"
+            className="flex items-center justify-center bg-stone-50 rounded-md"
             style={{ width: size, height: size }}
           >
-            <span className="text-xs font-mono text-slate-500 font-medium">Generating QR...</span>
+            <span className="text-xs font-mono text-stone-400">Generating QR...</span>
           </div>
         )}
       </div>
 
       {pct !== null && (
-        <div className="mt-3 w-full max-w-xs">
-          <div className="flex items-center justify-between text-xs font-semibold mb-1 text-slate-300">
-            <span className="inline-flex items-center gap-1 text-emerald-400">
-              <ShieldCheck className="w-3.5 h-3.5" />
-              15s Synced Window{windowIndex ? ` #${windowIndex}` : ""}
+        <div className="mt-3 w-full max-w-[260px]">
+          <div
+            className={`flex items-center justify-between text-xs mb-1.5 ${
+              isDark ? "text-slate-300" : "text-stone-600"
+            }`}
+          >
+            <span className="font-medium">
+              Window{windowIndex ? ` #${windowIndex}` : ""} · 15s sync
             </span>
-            <span className={secondsRemaining !== null && secondsRemaining <= 3 ? "text-amber-400 font-mono" : "text-slate-300 font-mono"}>
+            <span
+              className={`font-mono font-semibold tabular-nums ${
+                isExpiringSoon
+                  ? isDark
+                    ? "text-amber-400"
+                    : "text-amber-700"
+                  : isDark
+                  ? "text-emerald-400"
+                  : "text-emerald-700"
+              }`}
+            >
               {Math.max(0, Math.ceil(secondsRemaining || 0))}s
             </span>
           </div>
-          <div className="h-2 w-full rounded-full bg-slate-800 overflow-hidden">
+          <div
+            className={`h-1.5 w-full rounded-full overflow-hidden ${
+              isDark ? "bg-slate-800" : "bg-stone-200"
+            }`}
+          >
             <div
               className={`h-full transition-all duration-300 ${
-                secondsRemaining !== null && secondsRemaining <= 3 ? "bg-amber-500" : "bg-emerald-500"
+                isExpiringSoon ? "bg-amber-600" : "bg-emerald-600"
               }`}
               style={{ width: `${pct}%` }}
             />
@@ -117,38 +146,40 @@ export default function AttendanceQRCode({
       )}
 
       {showLink && scanUrl && (
-        <div className="mt-3 w-full max-w-sm flex flex-col items-center space-y-1.5">
-          <div className="flex items-center gap-2 w-full justify-center">
-            <button
-              type="button"
-              onClick={handleCopy}
-              className="inline-flex items-center gap-1.5 px-3 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-medium rounded-lg transition"
-              title="Copy attendance URL"
-            >
-              {copied ? (
-                <>
-                  <Check className="w-3.5 h-3.5 text-emerald-400" />
-                  <span className="text-emerald-400 font-semibold">Link Copied!</span>
-                </>
-              ) : (
-                <>
-                  <Copy className="w-3.5 h-3.5" />
-                  <span>Copy Attendance Link</span>
-                </>
-              )}
-            </button>
+        <div className="mt-3 flex items-center gap-2 justify-center">
+          <button
+            type="button"
+            onClick={handleCopy}
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-xs font-medium transition ${
+              isDark
+                ? "bg-slate-900 border-slate-700 text-slate-200 hover:bg-slate-800"
+                : "bg-white border-stone-200 text-stone-700 hover:bg-stone-50"
+            }`}
+          >
+            {copied ? (
+              <>
+                <Check className="w-3.5 h-3.5 text-emerald-600" />
+                <span>Copied</span>
+              </>
+            ) : (
+              <>
+                <Copy className="w-3.5 h-3.5" />
+                <span>Copy check-in URL</span>
+              </>
+            )}
+          </button>
 
-            <a
-              href={scanUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs text-blue-400 hover:text-blue-300 hover:underline"
-              title="Open attendance page directly"
-            >
-              <span>Open</span>
-              <ExternalLink className="w-3 h-3" />
-            </a>
-          </div>
+          <a
+            href={scanUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className={`inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium underline underline-offset-2 ${
+              isDark ? "text-slate-300 hover:text-white" : "text-stone-600 hover:text-stone-900"
+            }`}
+          >
+            <span>Open</span>
+            <ExternalLink className="w-3 h-3" />
+          </a>
         </div>
       )}
     </div>

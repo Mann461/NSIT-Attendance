@@ -2,14 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
-import {
-  ArrowLeft,
-  StopCircle,
-  CheckCircle2,
-  Clock,
-  ShieldCheck,
-  RefreshCw,
-} from "lucide-react";
+import { ArrowLeft, Clock, RefreshCw, StopCircle } from "lucide-react";
 import { fetchWithAuth, getWsUrl } from "@/config";
 import AttendanceQRCode from "@/components/AttendanceQRCode";
 
@@ -58,10 +51,9 @@ export default function ProjectorModePage() {
       const res = await fetchWithAuth(`/api/v1/attendance/session/${sessionId}/rotating-token`);
       if (res.ok) {
         const data = await res.json();
-        const nowMs = Date.now();
         setLiveWindow({
           ...data,
-          fetched_at_ms: nowMs,
+          fetched_at_ms: Date.now(),
         });
         const rem = typeof data.seconds_remaining === "number" ? data.seconds_remaining : 15;
         setSecondsLeft(rem);
@@ -91,8 +83,7 @@ export default function ProjectorModePage() {
       setLiveWindow((prev) => {
         if (!prev) return prev;
         const elapsed = (Date.now() - prev.fetched_at_ms) / 1000;
-        const rem = Math.max(0, prev.seconds_remaining - elapsed);
-        setSecondsLeft(rem);
+        setSecondsLeft(Math.max(0, prev.seconds_remaining - elapsed));
         return prev;
       });
     }, 250);
@@ -121,11 +112,11 @@ export default function ProjectorModePage() {
             fetchRotatingWindow();
           }
         } catch {
-          // ignore invalid frame
+          // ignore
         }
       };
     } catch {
-      // ignore WS failure; HTTP fallback active
+      // ignore WS failure
     }
 
     return () => {
@@ -147,9 +138,9 @@ export default function ProjectorModePage() {
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-slate-950 text-white flex items-center justify-center gap-2">
-        <RefreshCw className="w-5 h-5 animate-spin text-blue-400" />
-        Loading classroom projector view...
+      <div className="min-h-screen bg-[#0F172A] text-slate-200 flex items-center justify-center gap-2 text-sm">
+        <RefreshCw className="w-4 h-4 animate-spin" />
+        Loading classroom display...
       </div>
     );
   }
@@ -157,52 +148,59 @@ export default function ProjectorModePage() {
   const lecture = details?.lecture;
   const stats = details?.stats;
   const isActive = details?.status === "ACTIVE";
+  const presentStudents = (details?.students || []).filter((s: any) => s.status === "PRESENT");
 
   return (
-    <div className="min-h-screen bg-slate-950 text-white flex flex-col justify-between p-6 sm:p-8">
-      {/* Top Header */}
-      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 pb-6">
+    <div className="min-h-screen bg-[#0F172A] text-slate-100 flex flex-col justify-between p-6 sm:p-10">
+      {/* Top Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 pb-5">
         <div className="flex items-center gap-4">
           <button
             type="button"
             onClick={() => router.push("/faculty")}
-            className="p-3 bg-slate-900 hover:bg-slate-800 rounded-xl border border-slate-800 transition"
+            className="p-2.5 bg-slate-900 hover:bg-slate-800 rounded-md border border-slate-700 transition"
           >
-            <ArrowLeft className="w-6 h-6 text-slate-300" />
+            <ArrowLeft className="w-5 h-5 text-slate-300" />
           </button>
           <div>
-            <h1 className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight">
+            <p className="text-xs font-mono text-slate-400">
+              {details?.institution_name || "SmartAttend"} · {lecture?.subject_code}
+            </p>
+            <h1 className="font-serif text-2xl sm:text-3xl font-medium text-white">
               {lecture?.subject_name || "Attendance Session"}
             </h1>
-            <p className="text-sm text-slate-400 font-medium">
-              {lecture?.class_name} · Room {lecture?.room} · {lecture?.scheduled_start} -{" "}
+            <p className="text-xs text-slate-400 mt-0.5">
+              {lecture?.class_name} · Room {lecture?.room} · {lecture?.scheduled_start}–
               {lecture?.scheduled_end}
             </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-4">
-          <div className="flex items-center gap-2 px-4 py-2 bg-emerald-500/10 border border-emerald-500/30 rounded-xl">
-            <span className="w-3 h-3 bg-emerald-400 rounded-full animate-ping" />
-            <span className="text-sm font-bold text-emerald-400 uppercase tracking-wider">
-              {isActive ? "15s Synced QR Active" : "Attendance Closed"}
-            </span>
-          </div>
+        <div className="flex items-center gap-3">
+          <span
+            className={`px-3 py-1.5 rounded-md font-mono text-xs font-semibold border ${
+              isActive
+                ? "bg-emerald-950/70 text-emerald-300 border-emerald-700/60"
+                : "bg-slate-900 text-slate-400 border-slate-700"
+            }`}
+          >
+            {isActive ? "ACTIVE · 15s SYNC" : "SESSION CLOSED"}
+          </span>
 
           {isActive && (
             <button
               type="button"
               onClick={handleCloseSession}
-              className="px-5 py-2.5 bg-red-600 hover:bg-red-500 text-white font-bold text-sm rounded-xl shadow-lg shadow-red-600/30 transition flex items-center gap-2"
+              className="px-4 py-2 bg-red-700 hover:bg-red-600 text-white font-medium text-xs rounded-md transition flex items-center gap-1.5"
             >
-              <StopCircle className="w-5 h-5" />
-              Close Attendance
+              <StopCircle className="w-4 h-4" />
+              Close Session
             </button>
           )}
         </div>
       </div>
 
-      {/* Main Centered Projector Stage */}
+      {/* Main Classroom Stage */}
       <div className="flex-1 flex flex-col lg:flex-row items-center justify-center gap-12 py-8">
         <div className="flex flex-col items-center">
           <AttendanceQRCode
@@ -212,79 +210,67 @@ export default function ProjectorModePage() {
             secondsRemaining={isActive ? secondsLeft : 0}
             windowSeconds={liveWindow?.window_seconds || 15}
             windowIndex={liveWindow?.window_index}
+            theme="dark"
           />
-          <p className="mt-4 text-base text-slate-400 font-medium flex items-center gap-2">
-            <ShieldCheck className="w-5 h-5 text-blue-400" />
-            Scan the live QR code and enter the classroom code shown alongside
-          </p>
         </div>
 
-        <div className="flex flex-col gap-6 w-full max-w-sm">
-          {/* Synchronized Classroom Presence Code */}
-          <div className="bg-slate-900 border-2 border-indigo-500/40 p-6 rounded-3xl shadow-xl text-center">
-            <p className="text-xs font-bold uppercase tracking-widest text-indigo-300">
-              Synchronized Classroom Code
+        <div className="flex flex-col gap-5 w-full max-w-sm">
+          <div className="bg-slate-900 border border-slate-700 p-6 rounded-xl text-center">
+            <p className="text-xs font-medium uppercase tracking-widest text-slate-400">
+              Classroom Code
             </p>
-            <p className="text-6xl font-black font-mono tracking-[0.25em] text-white mt-3">
+            <p className="font-mono text-6xl font-bold tracking-[0.22em] text-white tabular-nums mt-2">
               {liveWindow?.presence_code || details?.presence_code || "----"}
             </p>
-            <p className="text-xs text-slate-400 mt-3 flex items-center justify-center gap-1.5">
-              <Clock className="w-3.5 h-3.5 text-amber-400" />
-              Rotates cleanly with QR in {Math.max(0, Math.ceil(secondsLeft))}s
+            <p className="text-xs text-slate-400 mt-3 flex items-center justify-center gap-1.5 tabular-nums">
+              <Clock className="w-3.5 h-3.5 text-slate-400" />
+              Rotates cleanly in {Math.max(0, Math.ceil(secondsLeft))}s
             </p>
           </div>
 
-          <div className="bg-slate-900 border border-slate-800 p-6 rounded-3xl shadow-xl">
-            <p className="text-sm font-bold text-slate-400 uppercase tracking-wider">
-              Live Verification Count
-            </p>
-            <div className="mt-2 flex items-baseline gap-2">
-              <span className="text-6xl font-extrabold text-emerald-400">
+          <div className="bg-slate-900 border border-slate-800 p-5 rounded-xl flex items-baseline justify-between">
+            <span className="text-xs uppercase tracking-wider text-slate-400 font-medium">
+              Checked In
+            </span>
+            <div className="font-mono tabular-nums">
+              <span className="text-4xl font-bold text-emerald-400">
                 {stats?.present_count || 0}
               </span>
-              <span className="text-2xl font-bold text-slate-500">
+              <span className="text-lg text-slate-500 ml-1">
                 / {stats?.total_students || 0}
               </span>
             </div>
-            <p className="text-xs text-slate-400 mt-2">
-              Students Checked In Successfully
-            </p>
           </div>
 
-          <div className="bg-slate-900 border border-slate-800 p-6 rounded-3xl shadow-xl">
-            <p className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-3 flex items-center gap-2">
-              <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-              Latest Verified Check-ins
+          <div className="bg-slate-900 border border-slate-800 p-5 rounded-xl">
+            <p className="text-xs font-medium uppercase tracking-wider text-slate-400 mb-3">
+              Recent Check-Ins
             </p>
-            <div className="space-y-2 max-h-44 overflow-y-auto">
-              {(details?.students || [])
-                .filter((s: any) => s.status === "PRESENT")
-                .slice(0, 6)
-                .map((s: any) => (
-                  <div
-                    key={s.id}
-                    className="flex items-center justify-between text-xs p-2.5 bg-slate-950/60 border border-slate-800/80 rounded-xl"
-                  >
-                    <span className="font-semibold text-white truncate max-w-[180px]">
-                      {s.roll_no} · {s.name}
-                    </span>
-                    <span className="text-emerald-400 font-mono">{s.timestamp}</span>
-                  </div>
-                ))}
-              {(details?.students || []).filter((s: any) => s.status === "PRESENT").length === 0 && (
-                <p className="text-xs text-slate-500 italic">Waiting for first scan...</p>
+            <div className="space-y-1.5 max-h-44 overflow-y-auto">
+              {presentStudents.slice(0, 6).map((s: any) => (
+                <div
+                  key={s.id}
+                  className="flex items-center justify-between text-xs py-1.5 border-b border-slate-800/80 last:border-0"
+                >
+                  <span className="text-slate-200 truncate max-w-[200px]">
+                    <span className="font-mono text-slate-400 mr-2">{s.roll_no}</span>
+                    {s.name}
+                  </span>
+                  <span className="text-emerald-400 font-mono tabular-nums">{s.timestamp}</span>
+                </div>
+              ))}
+              {presentStudents.length === 0 && (
+                <p className="text-xs text-slate-500">Waiting for student scans...</p>
               )}
             </div>
           </div>
         </div>
       </div>
 
-      {/* Bottom Footer */}
       <div className="border-t border-slate-800 pt-4 flex items-center justify-between text-xs text-slate-500">
-        <span>SmartAttend Multi-Institution Classroom Projector Display</span>
-        <span className="flex items-center gap-1">
-          <Clock className="w-3.5 h-3.5" />
-          Window duration: {liveWindow?.window_seconds || 15}s synchronized
+        <span>SmartAttend Classroom Display</span>
+        <span className="font-mono">
+          {liveWindow?.window_seconds || 15}s synchronized window
         </span>
       </div>
     </div>

@@ -2,16 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import {
-  Building2,
-  Users,
-  ShieldAlert,
-  CheckCircle2,
-  XCircle,
-  Activity,
-  Loader2,
-  RefreshCw,
-} from "lucide-react";
+import { CheckCircle2, Loader2, RefreshCw, XCircle } from "lucide-react";
 import TenantNavbar from "@/components/TenantNavbar";
 import { AuthUser, fetchWithAuth, getStoredUser } from "@/config";
 
@@ -92,21 +83,23 @@ export default function PlatformAdminPage() {
   };
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100">
+    <div className="min-h-screen bg-[#F7F7F5] text-stone-900">
       <TenantNavbar user={user} sectionTitle="Platform Governance" />
 
       <main className="max-w-7xl mx-auto px-4 sm:px-6 py-8 space-y-6">
-        <div className="flex flex-wrap items-center justify-between gap-4">
+        <div className="flex flex-wrap items-end justify-between gap-4 border-b border-stone-200 pb-5">
           <div>
-            <h1 className="text-2xl font-bold text-white">Platform Administration Console</h1>
-            <p className="text-sm text-slate-400">
-              Approve onboarding colleges &amp; universities, monitor usage telemetry, and audit platform events.
+            <p className="text-xs font-medium uppercase tracking-wider text-stone-500">
+              Multi-Tenant Registry
             </p>
+            <h1 className="font-serif text-2xl sm:text-3xl font-medium text-stone-950 mt-0.5">
+              Platform Administration
+            </h1>
           </div>
           <button
             type="button"
             onClick={() => loadData(statusFilter)}
-            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs font-semibold text-slate-200"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-white hover:bg-stone-50 border border-stone-300 text-xs font-medium text-stone-700"
           >
             <RefreshCw className="w-3.5 h-3.5" />
             Refresh
@@ -114,84 +107,82 @@ export default function PlatformAdminPage() {
         </div>
 
         {actionMsg && (
-          <div className="p-3.5 rounded-xl bg-emerald-950/40 border border-emerald-500/40 text-emerald-200 text-sm">
+          <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-medium">
             {actionMsg}
           </div>
         )}
         {errorMsg && (
-          <div className="p-3.5 rounded-xl bg-red-950/40 border border-red-500/40 text-red-200 text-sm">
+          <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-red-900 text-xs font-medium">
             {errorMsg}
           </div>
         )}
 
         {overview && (
-          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-4">
-            <div className="p-4 rounded-2xl bg-slate-900 border border-slate-800">
-              <p className="text-xs text-slate-400">Institutions</p>
-              <p className="text-2xl font-bold text-white mt-1">{overview.total_institutions}</p>
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 bg-white border border-stone-200 rounded-xl divide-y sm:divide-y-0 sm:divide-x divide-stone-200">
+            <div className="p-4">
+              <p className="text-xs text-stone-500">Institutions</p>
+              <p className="font-mono text-2xl font-bold text-stone-950 mt-1 tabular-nums">
+                {overview.total_institutions}
+              </p>
             </div>
-            <div className="p-4 rounded-2xl bg-slate-900 border border-slate-800">
-              <p className="text-xs text-slate-400">Active Campuses</p>
-              <p className="text-2xl font-bold text-emerald-400 mt-1">{overview.active_institutions}</p>
+            <div className="p-4">
+              <p className="text-xs text-stone-500">Active Campuses</p>
+              <p className="font-mono text-2xl font-bold text-emerald-700 mt-1 tabular-nums">
+                {overview.active_institutions}
+              </p>
             </div>
-            <div className="p-4 rounded-2xl bg-slate-900 border border-slate-800">
-              <p className="text-xs text-slate-400">Pending Approvals</p>
-              <p className="text-2xl font-bold text-amber-400 mt-1">{overview.pending_approvals}</p>
+            <div className="p-4">
+              <p className="text-xs text-stone-500">Pending Approvals</p>
+              <p className="font-mono text-2xl font-bold text-amber-700 mt-1 tabular-nums">
+                {overview.pending_approvals}
+              </p>
             </div>
-            <div className="p-4 rounded-2xl bg-slate-900 border border-slate-800">
-              <p className="text-xs text-slate-400">Global Users</p>
-              <p className="text-2xl font-bold text-blue-400 mt-1">{overview.total_users}</p>
+            <div className="p-4">
+              <p className="text-xs text-stone-500">Global Users</p>
+              <p className="font-mono text-2xl font-bold text-blue-900 mt-1 tabular-nums">
+                {overview.total_users}
+              </p>
             </div>
-            <div className="p-4 rounded-2xl bg-slate-900 border border-slate-800">
-              <p className="text-xs text-slate-400">Enrolled Students</p>
-              <p className="text-2xl font-bold text-white mt-1">{overview.total_students}</p>
+            <div className="p-4">
+              <p className="text-xs text-stone-500">Students</p>
+              <p className="font-mono text-2xl font-bold text-stone-950 mt-1 tabular-nums">
+                {overview.total_students}
+              </p>
             </div>
-            <div className="p-4 rounded-2xl bg-slate-900 border border-slate-800">
-              <p className="text-xs text-slate-400">Marks Recorded</p>
-              <p className="text-2xl font-bold text-indigo-400 mt-1">{overview.total_attendance_records}</p>
+            <div className="p-4">
+              <p className="text-xs text-stone-500">Attendance Marks</p>
+              <p className="font-mono text-2xl font-bold text-stone-950 mt-1 tabular-nums">
+                {overview.total_attendance_records}
+              </p>
             </div>
           </div>
         )}
 
-        {/* Navigation Tabs */}
-        <div className="flex flex-wrap gap-2 border-b border-slate-800 pb-3">
-          <button
-            type="button"
-            onClick={() => setTab("institutions")}
-            className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold transition ${
-              tab === "institutions"
-                ? "bg-blue-600 text-white"
-                : "bg-slate-900 text-slate-400 hover:text-white"
-            }`}
-          >
-            <Building2 className="w-4 h-4" />
-            Institutions ({institutions.length})
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab("users")}
-            className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold transition ${
-              tab === "users" ? "bg-blue-600 text-white" : "bg-slate-900 text-slate-400 hover:text-white"
-            }`}
-          >
-            <Users className="w-4 h-4" />
-            Global Users ({users.length})
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab("audit")}
-            className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold transition ${
-              tab === "audit" ? "bg-blue-600 text-white" : "bg-slate-900 text-slate-400 hover:text-white"
-            }`}
-          >
-            <ShieldAlert className="w-4 h-4" />
-            Audit Logs ({auditLogs.length})
-          </button>
+        {/* Underlined Tabs */}
+        <div className="flex flex-wrap gap-6 border-b border-stone-200 text-sm">
+          {[
+            { id: "institutions", label: `Institutions (${institutions.length})` },
+            { id: "users", label: `Global Users (${users.length})` },
+            { id: "audit", label: `Audit Logs (${auditLogs.length})` },
+          ].map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => setTab(item.id as any)}
+              className={`pb-3 border-b-2 text-xs sm:text-sm font-medium transition ${
+                tab === item.id
+                  ? "border-blue-900 text-blue-950"
+                  : "border-transparent text-stone-500 hover:text-stone-800"
+              }`}
+            >
+              {item.label}
+            </button>
+          ))}
         </div>
 
         {loading ? (
-          <div className="flex items-center justify-center py-16">
-            <Loader2 className="w-6 h-6 animate-spin text-blue-500" />
+          <div className="py-16 flex items-center justify-center">
+            <Loader2 className="w-5 h-5 animate-spin text-blue-900" />
           </div>
         ) : tab === "institutions" ? (
           <div className="space-y-4">
@@ -204,47 +195,45 @@ export default function PlatformAdminPage() {
                     setStatusFilter(st);
                     loadData(st);
                   }}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition ${
+                  className={`px-3 py-1.5 rounded-md text-xs font-medium border transition ${
                     statusFilter === st
-                      ? "bg-slate-800 border-blue-500 text-white"
-                      : "bg-slate-900 border-slate-800 text-slate-400 hover:text-white"
+                      ? "bg-stone-900 border-stone-900 text-white"
+                      : "bg-white border-stone-300 text-stone-600 hover:bg-stone-50"
                   }`}
                 >
-                  {st || "ALL"}
+                  {st || "All"}
                 </button>
               ))}
             </div>
 
-            <div className="grid grid-cols-1 gap-4">
+            <div className="divide-y divide-stone-200 bg-white border border-stone-200 rounded-xl overflow-hidden">
               {institutions.map((inst) => (
                 <div
                   key={inst.id}
-                  className="p-5 rounded-2xl bg-slate-900 border border-slate-800 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
+                  className="p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
                 >
                   <div className="space-y-1">
                     <div className="flex items-center gap-2.5 flex-wrap">
-                      <h3 className="font-bold text-lg text-white">{inst.name}</h3>
-                      <span className="text-xs font-mono px-2 py-0.5 rounded bg-slate-800 text-blue-300">
-                        @{inst.slug}
-                      </span>
+                      <h3 className="font-semibold text-base text-stone-950">{inst.name}</h3>
+                      <span className="text-xs font-mono text-stone-500">@{inst.slug}</span>
                       <span
-                        className={`text-xs font-semibold px-2.5 py-0.5 rounded-full ${
+                        className={`text-[11px] font-mono font-semibold px-2 py-0.5 rounded border ${
                           inst.status === "ACTIVE"
-                            ? "bg-emerald-500/15 text-emerald-300 border border-emerald-500/30"
+                            ? "bg-emerald-50 text-emerald-800 border-emerald-200"
                             : inst.status === "PENDING"
-                            ? "bg-amber-500/15 text-amber-300 border border-amber-500/30"
-                            : "bg-red-500/15 text-red-300 border border-red-500/30"
+                            ? "bg-amber-50 text-amber-800 border-amber-200"
+                            : "bg-red-50 text-red-800 border-red-200"
                         }`}
                       >
                         {inst.status}
                       </span>
                     </div>
-                    <p className="text-xs text-slate-400">
-                      {inst.institution_type} · {inst.official_email} · Contact: {inst.contact_person || "-"} (
-                      {inst.contact_phone || "-"})
+                    <p className="text-xs text-stone-500">
+                      {inst.institution_type} · {inst.official_email} · Contact:{" "}
+                      {inst.contact_person || "—"} ({inst.contact_phone || "—"})
                     </p>
-                    <p className="text-xs text-slate-300 pt-1">
-                      Usage: {inst.usage?.students ?? 0} students · {inst.usage?.faculty ?? 0} faculty ·{" "}
+                    <p className="text-xs text-stone-700 tabular-nums pt-0.5">
+                      {inst.usage?.students ?? 0} students · {inst.usage?.faculty ?? 0} faculty ·{" "}
                       {inst.usage?.members ?? 0} members · {inst.usage?.sessions ?? 0} sessions
                     </p>
                   </div>
@@ -254,9 +243,9 @@ export default function PlatformAdminPage() {
                       <button
                         type="button"
                         onClick={() => updateInstitutionStatus(inst.id, "ACTIVE")}
-                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold transition"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-medium transition"
                       >
-                        <CheckCircle2 className="w-4 h-4" />
+                        <CheckCircle2 className="w-3.5 h-3.5" />
                         Approve / Activate
                       </button>
                     )}
@@ -264,9 +253,9 @@ export default function PlatformAdminPage() {
                       <button
                         type="button"
                         onClick={() => updateInstitutionStatus(inst.id, "SUSPENDED")}
-                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-red-600/80 hover:bg-red-500 text-white text-xs font-semibold transition"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-red-300 bg-red-50 hover:bg-red-100 text-red-900 text-xs font-medium transition"
                       >
-                        <XCircle className="w-4 h-4" />
+                        <XCircle className="w-3.5 h-3.5" />
                         Suspend
                       </button>
                     )}
@@ -276,34 +265,28 @@ export default function PlatformAdminPage() {
             </div>
           </div>
         ) : tab === "users" ? (
-          <div className="overflow-x-auto rounded-2xl border border-slate-800 bg-slate-900">
-            <table className="w-full text-sm text-left">
-              <thead className="bg-slate-950 text-xs uppercase text-slate-400">
+          <div className="overflow-x-auto rounded-xl border border-stone-200 bg-white">
+            <table className="w-full text-xs text-left">
+              <thead className="bg-stone-50 border-b border-stone-200 uppercase text-[11px] tracking-wider text-stone-500">
                 <tr>
                   <th className="px-4 py-3">User</th>
                   <th className="px-4 py-3">Email</th>
                   <th className="px-4 py-3">Platform Admin</th>
-                  <th className="px-4 py-3">Institutions</th>
+                  <th className="px-4 py-3">Memberships</th>
                   <th className="px-4 py-3">Status</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-800">
+              <tbody className="divide-y divide-stone-100">
                 {users.map((u) => (
-                  <tr key={u.id} className="hover:bg-slate-800/40">
-                    <td className="px-4 py-3 font-medium text-white">{u.full_name}</td>
-                    <td className="px-4 py-3 text-slate-300 font-mono text-xs">{u.email}</td>
-                    <td className="px-4 py-3">
-                      {u.is_platform_admin ? (
-                        <span className="px-2 py-0.5 rounded bg-indigo-500/20 text-indigo-300 text-xs font-semibold">
-                          YES
-                        </span>
-                      ) : (
-                        <span className="text-slate-500 text-xs">No</span>
-                      )}
+                  <tr key={u.id} className="hover:bg-stone-50/70">
+                    <td className="px-4 py-2.5 font-medium text-stone-900">{u.full_name}</td>
+                    <td className="px-4 py-2.5 text-stone-600 font-mono">{u.email}</td>
+                    <td className="px-4 py-2.5 font-mono">
+                      {u.is_platform_admin ? "YES" : "No"}
                     </td>
-                    <td className="px-4 py-3 text-slate-300">{u.institutions_count}</td>
-                    <td className="px-4 py-3">
-                      <span className={u.is_active ? "text-emerald-400 text-xs font-semibold" : "text-red-400 text-xs"}>
+                    <td className="px-4 py-2.5 font-mono tabular-nums">{u.institutions_count}</td>
+                    <td className="px-4 py-2.5 font-mono">
+                      <span className={u.is_active ? "text-emerald-700" : "text-red-700"}>
                         {u.is_active ? "ACTIVE" : "INACTIVE"}
                       </span>
                     </td>
@@ -313,9 +296,9 @@ export default function PlatformAdminPage() {
             </table>
           </div>
         ) : (
-          <div className="overflow-x-auto rounded-2xl border border-slate-800 bg-slate-900">
+          <div className="overflow-x-auto rounded-xl border border-stone-200 bg-white">
             <table className="w-full text-xs text-left">
-              <thead className="bg-slate-950 uppercase text-slate-400">
+              <thead className="bg-stone-50 border-b border-stone-200 uppercase text-[11px] tracking-wider text-stone-500">
                 <tr>
                   <th className="px-4 py-3">Timestamp</th>
                   <th className="px-4 py-3">Inst ID</th>
@@ -324,14 +307,16 @@ export default function PlatformAdminPage() {
                   <th className="px-4 py-3">Details</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-800">
+              <tbody className="divide-y divide-stone-100">
                 {auditLogs.map((l) => (
-                  <tr key={l.id} className="hover:bg-slate-800/40">
-                    <td className="px-4 py-2.5 text-slate-400 font-mono whitespace-nowrap">{l.timestamp}</td>
-                    <td className="px-4 py-2.5 text-slate-300">{l.institution_id ?? "-"}</td>
-                    <td className="px-4 py-2.5 text-white">{l.user_name}</td>
-                    <td className="px-4 py-2.5 font-semibold text-blue-300">{l.action}</td>
-                    <td className="px-4 py-2.5 text-slate-300">{l.details}</td>
+                  <tr key={l.id} className="hover:bg-stone-50/70">
+                    <td className="px-4 py-2.5 text-stone-500 font-mono whitespace-nowrap tabular-nums">
+                      {l.timestamp}
+                    </td>
+                    <td className="px-4 py-2.5 font-mono text-stone-600">{l.institution_id ?? "—"}</td>
+                    <td className="px-4 py-2.5 text-stone-900">{l.user_name}</td>
+                    <td className="px-4 py-2.5 font-mono font-semibold text-blue-900">{l.action}</td>
+                    <td className="px-4 py-2.5 text-stone-600">{l.details}</td>
                   </tr>
                 ))}
               </tbody>

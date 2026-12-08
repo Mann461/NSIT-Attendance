@@ -3,11 +3,7 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
-  BookOpen,
-  Calendar,
   CheckCircle2,
-  Clock,
-  GraduationCap,
   Loader2,
   RefreshCw,
   ShieldAlert,
@@ -66,7 +62,7 @@ export default function StudentDashboardPage() {
       }
       if (devRes.ok) setDeviceStatus(await devRes.json());
     } catch {
-      setError("Network error loading student dashboard.");
+      setError("Network error loading student portal.");
     } finally {
       setLoading(false);
     }
@@ -96,7 +92,7 @@ export default function StudentDashboardPage() {
       }
       if (data.device_token) localStorage.setItem("smartattend_device_token", data.device_token);
       if (data.device_secret) localStorage.setItem("smartattend_device_secret", data.device_secret);
-      setActionMsg("Trusted phone bound successfully with cryptographic credentials.");
+      setActionMsg("Trusted phone bound successfully.");
       await loadAll();
     } finally {
       setRegisteringDevice(false);
@@ -107,27 +103,27 @@ export default function StudentDashboardPage() {
   const overallPct = dashboard?.overall_percentage ?? 0;
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100">
+    <div className="min-h-screen bg-[#F7F7F5] text-stone-900">
       <TenantNavbar user={user} sectionTitle="Student Portal" />
 
-      <main className="max-w-7xl mx-auto px-4 sm:px-6 py-8 space-y-6">
-        <div className="flex flex-wrap items-center justify-between gap-4">
+      <main className="max-w-6xl mx-auto px-4 sm:px-6 py-8 space-y-6">
+        <div className="flex flex-wrap items-end justify-between gap-4 border-b border-stone-200 pb-5">
           <div>
-            <h1 className="text-2xl font-bold text-white">
-              {dashboard?.student?.name || user?.full_name || "Student Dashboard"}
-            </h1>
-            <p className="text-sm text-slate-400">
-              {dashboard?.student?.class_name || "Class"} · Enrollment{" "}
-              <span className="font-mono text-slate-300">
-                {dashboard?.student?.enrollment_no || "-"}
+            <p className="text-xs font-medium text-stone-500">
+              {dashboard?.student?.class_name || "Academic Cohort"} · Enrollment{" "}
+              <span className="font-mono text-stone-700">
+                {dashboard?.student?.enrollment_no || "—"}
               </span>{" "}
-              · Roll {dashboard?.student?.roll_no || "-"}
+              · Roll {dashboard?.student?.roll_no || "—"}
             </p>
+            <h1 className="font-serif text-2xl sm:text-3xl font-medium text-stone-950 mt-1">
+              {dashboard?.student?.name || user?.full_name || "Student Record"}
+            </h1>
           </div>
           <button
             type="button"
             onClick={loadAll}
-            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs font-semibold text-slate-200"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-white hover:bg-stone-50 border border-stone-300 text-xs font-medium text-stone-700"
           >
             <RefreshCw className="w-3.5 h-3.5" />
             Refresh
@@ -135,69 +131,66 @@ export default function StudentDashboardPage() {
         </div>
 
         {actionMsg && (
-          <div className="p-3.5 rounded-xl bg-emerald-950/40 border border-emerald-500/40 text-emerald-200 text-sm">
+          <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-medium">
             {actionMsg}
           </div>
         )}
         {error && (
-          <div className="p-3.5 rounded-xl bg-red-950/40 border border-red-500/40 text-red-200 text-sm">
+          <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-red-900 text-xs font-medium">
             {error}
           </div>
         )}
 
         {loading ? (
           <div className="py-16 flex items-center justify-center">
-            <Loader2 className="w-6 h-6 animate-spin text-blue-500" />
+            <Loader2 className="w-5 h-5 animate-spin text-blue-900" />
           </div>
         ) : (
           <>
-            {/* Top Summary & Security Row */}
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
-              <div className="p-6 rounded-2xl bg-slate-900 border border-slate-800 space-y-3">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-                    Overall Attendance
-                  </span>
-                  <GraduationCap className="w-5 h-5 text-blue-400" />
-                </div>
-                <div className="flex items-baseline gap-2">
+            {/* Summary Strip */}
+            <div className="grid grid-cols-1 lg:grid-cols-3 bg-white border border-stone-200 rounded-xl divide-y lg:divide-y-0 lg:divide-x divide-stone-200">
+              <div className="p-5 space-y-1.5">
+                <p className="text-xs font-medium text-stone-500 uppercase tracking-wider">
+                  Cumulative Attendance
+                </p>
+                <div className="flex items-baseline gap-2.5">
                   <span
-                    className={`text-4xl font-extrabold ${
-                      overallPct >= threshold ? "text-emerald-400" : "text-amber-400"
+                    className={`font-mono text-3xl font-bold tabular-nums ${
+                      overallPct >= threshold ? "text-emerald-700" : "text-amber-700"
                     }`}
                   >
                     {overallPct}%
                   </span>
-                  <span className="text-xs text-slate-400">
+                  <span className="text-xs text-stone-500 tabular-nums">
                     ({dashboard?.total_present ?? 0} / {dashboard?.total_conducted ?? 0} lectures)
                   </span>
                 </div>
-                <p className="text-xs text-slate-400">
-                  Institution minimum requirement: <span className="text-white font-semibold">{threshold}%</span>
+                <p className="text-xs text-stone-500">
+                  Minimum institutional requirement: <span className="font-semibold text-stone-800">{threshold}%</span>
                 </p>
               </div>
 
-              <div className="lg:col-span-2 p-6 rounded-2xl bg-slate-900 border border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                <div className="space-y-1.5">
-                  <div className="flex items-center gap-2 text-sm font-bold text-white">
-                    <Smartphone className="w-4 h-4 text-blue-400" />
-                    Trusted Device Security Status
+              <div className="lg:col-span-2 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2 text-sm font-semibold text-stone-900">
+                    <Smartphone className="w-4 h-4 text-blue-900" />
+                    Trusted Device Binding
                   </div>
                   {deviceStatus?.has_trusted_device ? (
                     deviceStatus.is_current_device_trusted ? (
-                      <p className="text-xs text-emerald-300 flex items-center gap-1.5">
-                        <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" />
-                        This device is verified and bound for {dashboard?.institution?.name || "this institution"}.
+                      <p className="text-xs text-emerald-800 flex items-center gap-1.5">
+                        <ShieldCheck className="w-4 h-4 text-emerald-700 shrink-0" />
+                        This device is verified and active for {dashboard?.institution?.name || "this campus"}.
                       </p>
                     ) : (
-                      <p className="text-xs text-amber-300 flex items-center gap-1.5">
-                        <ShieldAlert className="w-4 h-4 text-amber-400 shrink-0" />
-                        Another phone is bound to your account. Ask faculty or admin to reset before binding this device.
+                      <p className="text-xs text-amber-800 flex items-center gap-1.5">
+                        <ShieldAlert className="w-4 h-4 text-amber-700 shrink-0" />
+                        Another phone is bound to your enrollment. Contact faculty or admin to reset before switching.
                       </p>
                     )
                   ) : (
-                    <p className="text-xs text-slate-300">
-                      No trusted phone registered yet in this institution. Bind your primary phone before scanning classroom QR codes.
+                    <p className="text-xs text-stone-600">
+                      No trusted phone is bound yet. Register your primary phone before scanning classroom QR codes.
                     </p>
                   )}
                 </div>
@@ -207,81 +200,87 @@ export default function StudentDashboardPage() {
                     type="button"
                     disabled={registeringDevice}
                     onClick={handleRegisterDevice}
-                    className="px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-xs font-semibold text-white shrink-0"
+                    className="px-4 py-2 rounded-md bg-blue-900 hover:bg-blue-950 disabled:opacity-50 text-xs font-medium text-white shrink-0"
                   >
-                    {registeringDevice ? "Registering..." : "Bind This Device"}
+                    {registeringDevice ? "Binding..." : "Bind This Device"}
                   </button>
                 )}
               </div>
             </div>
 
-            {/* Subject Attendance Grid */}
+            {/* Subject Attendance Ledger */}
             <section className="space-y-3">
-              <h2 className="text-lg font-bold text-white flex items-center gap-2">
-                <BookOpen className="w-5 h-5 text-blue-400" />
-                Subject Breakdown
+              <h2 className="text-sm font-semibold uppercase tracking-wider text-stone-700">
+                Course Attendance Breakdown
               </h2>
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                 {(dashboard?.subject_summaries || []).map((s: any) => (
                   <div
                     key={s.subject_id}
-                    className="p-5 rounded-2xl bg-slate-900 border border-slate-800 space-y-3"
+                    className="p-4 rounded-xl bg-white border border-stone-200 space-y-3"
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div>
-                        <span className="text-[11px] font-mono text-blue-400">{s.subject_code}</span>
-                        <h3 className="font-bold text-white text-sm">{s.subject_name}</h3>
-                        <p className="text-xs text-slate-400">{s.faculty_name}</p>
+                        <span className="text-[11px] font-mono text-stone-500">
+                          {s.subject_code}
+                        </span>
+                        <h3 className="font-semibold text-stone-900 text-sm">{s.subject_name}</h3>
+                        <p className="text-xs text-stone-500">{s.faculty_name}</p>
                       </div>
                       <span
-                        className={`text-lg font-extrabold ${
-                          s.percentage >= threshold ? "text-emerald-400" : "text-amber-400"
+                        className={`font-mono text-base font-bold tabular-nums ${
+                          s.percentage >= threshold ? "text-emerald-700" : "text-amber-700"
                         }`}
                       >
                         {s.percentage}%
                       </span>
                     </div>
-                    <div className="h-2 rounded-full bg-slate-800 overflow-hidden">
+                    <div className="h-1.5 rounded-full bg-stone-200 overflow-hidden">
                       <div
                         className={`h-full ${
-                          s.percentage >= threshold ? "bg-emerald-500" : "bg-amber-500"
+                          s.percentage >= threshold ? "bg-emerald-600" : "bg-amber-600"
                         }`}
                         style={{ width: `${Math.min(100, s.percentage)}%` }}
                       />
                     </div>
-                    <p className="text-xs text-slate-400">
-                      {s.present_count} attended out of {s.total_conducted} conducted
+                    <p className="text-xs text-stone-500 tabular-nums">
+                      {s.present_count} attended of {s.total_conducted} conducted
                     </p>
                   </div>
                 ))}
               </div>
             </section>
 
-            {/* Schedule & Recent History */}
+            {/* Schedule & Recent Check-ins */}
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-              <section className="p-5 rounded-2xl bg-slate-900 border border-slate-800 space-y-3">
-                <h2 className="font-bold text-white flex items-center gap-2 text-base">
-                  <Calendar className="w-4 h-4 text-blue-400" />
-                  Today&apos;s Scheduled Lectures
-                </h2>
-                <div className="space-y-2.5">
+              <section className="bg-white border border-stone-200 rounded-xl overflow-hidden">
+                <div className="px-5 py-3.5 border-b border-stone-200 bg-stone-50/70">
+                  <h2 className="font-semibold text-sm text-stone-900">
+                    Today&apos;s Scheduled Lectures
+                  </h2>
+                </div>
+                <div className="divide-y divide-stone-100">
                   {schedule.length === 0 ? (
-                    <p className="text-xs text-slate-500">No lectures scheduled for today.</p>
+                    <p className="p-5 text-xs text-stone-500">No lectures scheduled for today.</p>
                   ) : (
                     schedule.map((lec: any) => (
                       <div
                         key={lec.id}
-                        className="p-3.5 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-between gap-3"
+                        className="px-5 py-3.5 flex items-center justify-between gap-3"
                       >
                         <div>
-                          <p className="font-semibold text-sm text-white">
-                            {lec.subject_code} · {lec.subject_name}
+                          <p className="font-medium text-sm text-stone-900">
+                            <span className="font-mono text-xs text-stone-500 mr-1.5">
+                              {lec.subject_code}
+                            </span>
+                            {lec.subject_name}
                           </p>
-                          <p className="text-xs text-slate-400">
-                            {lec.scheduled_start} - {lec.scheduled_end} · Room {lec.room} · {lec.faculty_name}
+                          <p className="text-xs text-stone-500">
+                            {lec.scheduled_start}–{lec.scheduled_end} · Room {lec.room} ·{" "}
+                            {lec.faculty_name}
                           </p>
                         </div>
-                        <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-slate-800 text-slate-300">
+                        <span className="text-[11px] font-mono px-2 py-0.5 rounded border border-stone-200 bg-stone-50 text-stone-700">
                           {lec.status}
                         </span>
                       </div>
@@ -290,29 +289,30 @@ export default function StudentDashboardPage() {
                 </div>
               </section>
 
-              <section className="p-5 rounded-2xl bg-slate-900 border border-slate-800 space-y-3">
-                <h2 className="font-bold text-white flex items-center gap-2 text-base">
-                  <Clock className="w-4 h-4 text-emerald-400" />
-                  Recent Attendance Check-Ins
-                </h2>
-                <div className="space-y-2.5 max-h-80 overflow-y-auto">
+              <section className="bg-white border border-stone-200 rounded-xl overflow-hidden">
+                <div className="px-5 py-3.5 border-b border-stone-200 bg-stone-50/70">
+                  <h2 className="font-semibold text-sm text-stone-900">
+                    Recent Check-In Records
+                  </h2>
+                </div>
+                <div className="divide-y divide-stone-100 max-h-80 overflow-y-auto">
                   {(dashboard?.recent_history || []).length === 0 ? (
-                    <p className="text-xs text-slate-500">No attendance records yet.</p>
+                    <p className="p-5 text-xs text-stone-500">No attendance check-ins recorded yet.</p>
                   ) : (
                     dashboard.recent_history.map((h: any) => (
                       <div
                         key={h.record_id}
-                        className="p-3 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-between gap-3"
+                        className="px-5 py-3 flex items-center justify-between gap-3"
                       >
                         <div>
-                          <p className="font-semibold text-xs text-white">
+                          <p className="font-medium text-xs text-stone-900">
                             {h.subject_code} · {h.subject_name}
                           </p>
-                          <p className="text-[11px] text-slate-400">
+                          <p className="text-[11px] font-mono text-stone-500">
                             {h.date} · {h.source}
                           </p>
                         </div>
-                        <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-400">
+                        <span className="inline-flex items-center gap-1 text-xs font-mono font-medium text-emerald-700">
                           <CheckCircle2 className="w-3.5 h-3.5" />
                           {h.status}
                         </span>

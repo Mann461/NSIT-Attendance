@@ -2,14 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import {
-  Building2,
-  ShieldCheck,
-  CheckCircle2,
-  AlertCircle,
-  Loader2,
-  ArrowLeft,
-} from "lucide-react";
+import { AlertCircle, ArrowLeft, CheckCircle2, Loader2 } from "lucide-react";
 import { API_BASE_URL } from "@/config";
 
 export default function RegisterInstitutionPage() {
@@ -56,89 +49,97 @@ export default function RegisterInstitutionPage() {
       }
       setSuccessData(data);
     } catch {
-      setError("Network error while registering institution.");
+      setError("Network error while submitting institution request.");
     } finally {
       setLoading(false);
     }
   };
 
+  const inputCls =
+    "w-full px-3 py-2 rounded-md bg-white border border-stone-300 text-sm text-stone-900 placeholder:text-stone-400 focus:outline-none focus:border-blue-900 focus:ring-1 focus:ring-blue-900";
+
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 py-10 px-4">
+    <div className="min-h-screen bg-[#F7F7F5] text-stone-900 py-10 px-4">
       <div className="max-w-2xl mx-auto space-y-6">
         <div className="flex items-center justify-between">
-          <Link href="/" className="inline-flex items-center gap-2 text-sm text-slate-400 hover:text-white">
-            <ArrowLeft className="w-4 h-4" />
+          <Link
+            href="/"
+            className="inline-flex items-center gap-1.5 text-xs font-medium text-stone-600 hover:text-stone-900"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
             Back to SmartAttend
           </Link>
-          <div className="inline-flex items-center gap-1.5 text-blue-400 font-bold text-sm">
-            <ShieldCheck className="w-4 h-4" />
-            SmartAttend Onboarding
-          </div>
+          <span className="text-xs font-medium text-stone-500">Institutional Onboarding</span>
         </div>
 
-        <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 sm:p-8 shadow-2xl space-y-6">
-          <div className="space-y-1.5">
-            <div className="inline-flex items-center gap-2 text-blue-400 text-xs font-semibold uppercase tracking-wider">
-              <Building2 className="w-4 h-4" />
-              New Tenant Workspace
-            </div>
-            <h1 className="text-2xl font-bold text-white">Register an Institution</h1>
-            <p className="text-sm text-slate-400">
-              Submit your college or university workspace request. Once approved by a Platform Admin,
-              your designated Institution Admin can configure academics and invite faculty &amp; students.
+        <div className="bg-white border border-stone-200 rounded-xl p-6 sm:p-8 shadow-sm space-y-6">
+          <div className="space-y-1.5 border-b border-stone-200 pb-5">
+            <p className="text-xs font-semibold uppercase tracking-[0.12em] text-blue-900">
+              Campus Registration
+            </p>
+            <h1 className="font-serif text-2xl sm:text-3xl font-medium text-stone-950">
+              Register an institution workspace
+            </h1>
+            <p className="text-sm text-stone-600">
+              Submit your college or university details. Once approved by a Platform Admin,
+              your designated administrator can configure classes and invite faculty &amp; students.
             </p>
           </div>
 
           {successData ? (
-            <div className="p-6 rounded-2xl bg-emerald-950/30 border border-emerald-500/40 space-y-4">
+            <div className="p-5 rounded-lg bg-emerald-50 border border-emerald-200 space-y-4">
               <div className="flex items-start gap-3">
-                <CheckCircle2 className="w-6 h-6 text-emerald-400 shrink-0 mt-0.5" />
+                <CheckCircle2 className="w-5 h-5 text-emerald-700 shrink-0 mt-0.5" />
                 <div>
-                  <h2 className="text-lg font-bold text-emerald-300">Registration Submitted</h2>
-                  <p className="text-sm text-slate-300 mt-1">
-                    {successData.message || "Your institution workspace is pending platform approval."}
+                  <h2 className="text-base font-semibold text-emerald-950">
+                    Registration Submitted
+                  </h2>
+                  <p className="text-sm text-emerald-900 mt-0.5">
+                    {successData.message || "Your institution workspace is pending approval."}
                   </p>
                 </div>
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs bg-slate-950/70 p-4 rounded-xl border border-slate-800">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs bg-white p-4 rounded-md border border-emerald-200">
                 <div>
-                  <span className="text-slate-500 block">Institution</span>
-                  <span className="font-semibold text-white">{successData.institution?.name || name}</span>
+                  <span className="text-stone-500 block">Institution</span>
+                  <span className="font-semibold text-stone-900">
+                    {successData.institution?.name || name}
+                  </span>
                 </div>
                 <div>
-                  <span className="text-slate-500 block">Slug</span>
-                  <span className="font-mono text-blue-300">{successData.institution?.slug}</span>
+                  <span className="text-stone-500 block">Slug</span>
+                  <span className="font-mono text-blue-900">{successData.institution?.slug}</span>
                 </div>
                 <div>
-                  <span className="text-slate-500 block">Status</span>
-                  <span className="font-semibold text-amber-300">{successData.institution?.status || "PENDING"}</span>
+                  <span className="text-stone-500 block">Approval Status</span>
+                  <span className="font-mono font-semibold text-amber-800">
+                    {successData.institution?.status || "PENDING"}
+                  </span>
                 </div>
                 <div>
-                  <span className="text-slate-500 block">Official Admin Email</span>
-                  <span className="font-semibold text-white">{officialEmail}</span>
+                  <span className="text-stone-500 block">Official Admin Email</span>
+                  <span className="font-medium text-stone-900">{officialEmail}</span>
                 </div>
               </div>
-              <div className="flex gap-3 pt-1">
-                <Link
-                  href="/login"
-                  className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-sm font-semibold"
-                >
-                  Go to Sign In
-                </Link>
-              </div>
+              <Link
+                href="/login"
+                className="inline-flex px-4 py-2 rounded-md bg-blue-900 hover:bg-blue-950 text-white text-xs font-medium"
+              >
+                Go to Sign In
+              </Link>
             </div>
           ) : (
-            <form onSubmit={handleSubmit} className="space-y-4">
+            <form onSubmit={handleSubmit} className="space-y-5">
               {error && (
-                <div className="flex items-start gap-2.5 p-3.5 rounded-xl bg-red-950/50 border border-red-500/40 text-red-200 text-sm">
-                  <AlertCircle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
+                <div className="flex items-start gap-2.5 p-3 rounded-lg bg-red-50 border border-red-200 text-red-900 text-xs">
+                  <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
                   <span>{error}</span>
                 </div>
               )}
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="sm:col-span-2">
-                  <label className="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-1.5">
+                  <label className="block text-xs font-medium text-stone-700 mb-1">
                     Institution Name *
                   </label>
                   <input
@@ -147,31 +148,31 @@ export default function RegisterInstitutionPage() {
                     value={name}
                     onChange={(e) => setName(e.target.value)}
                     placeholder="e.g. Horizon Institute of Technology"
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-white focus:outline-none focus:border-blue-500"
+                    className={inputCls}
                   />
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-1.5">
-                    Workspace Slug (Optional)
+                  <label className="block text-xs font-medium text-stone-700 mb-1">
+                    Workspace Slug <span className="text-stone-400">(optional)</span>
                   </label>
                   <input
                     type="text"
                     value={slug}
                     onChange={(e) => setSlug(e.target.value)}
                     placeholder="horizon-tech"
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-white focus:outline-none focus:border-blue-500"
+                    className={`${inputCls} font-mono`}
                   />
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-1.5">
+                  <label className="block text-xs font-medium text-stone-700 mb-1">
                     Institution Type *
                   </label>
                   <select
                     value={institutionType}
                     onChange={(e) => setInstitutionType(e.target.value)}
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-white focus:outline-none focus:border-blue-500"
+                    className={inputCls}
                   >
                     <option value="COLLEGE">College</option>
                     <option value="UNIVERSITY">University</option>
@@ -181,7 +182,7 @@ export default function RegisterInstitutionPage() {
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-1.5">
+                  <label className="block text-xs font-medium text-stone-700 mb-1">
                     Official Admin Email *
                   </label>
                   <input
@@ -190,12 +191,12 @@ export default function RegisterInstitutionPage() {
                     value={officialEmail}
                     onChange={(e) => setOfficialEmail(e.target.value)}
                     placeholder="registrar@horizon.edu"
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-white focus:outline-none focus:border-blue-500"
+                    className={inputCls}
                   />
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-1.5">
+                  <label className="block text-xs font-medium text-stone-700 mb-1">
                     Contact Phone *
                   </label>
                   <input
@@ -204,12 +205,12 @@ export default function RegisterInstitutionPage() {
                     value={phone}
                     onChange={(e) => setPhone(e.target.value)}
                     placeholder="+91 98765 43210"
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-white focus:outline-none focus:border-blue-500"
+                    className={inputCls}
                   />
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-1.5">
+                  <label className="block text-xs font-medium text-stone-700 mb-1">
                     Contact Person *
                   </label>
                   <input
@@ -218,47 +219,47 @@ export default function RegisterInstitutionPage() {
                     value={contactPerson}
                     onChange={(e) => setContactPerson(e.target.value)}
                     placeholder="Dr. Ananya Mehta"
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-white focus:outline-none focus:border-blue-500"
+                    className={inputCls}
                   />
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-1.5">
-                    Website (Optional)
+                  <label className="block text-xs font-medium text-stone-700 mb-1">
+                    Website <span className="text-stone-400">(optional)</span>
                   </label>
                   <input
                     type="url"
                     value={website}
                     onChange={(e) => setWebsite(e.target.value)}
                     placeholder="https://horizon.edu"
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-white focus:outline-none focus:border-blue-500"
+                    className={inputCls}
                   />
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-1.5">
+                  <label className="block text-xs font-medium text-stone-700 mb-1">
                     Initial Admin Full Name
                   </label>
                   <input
                     type="text"
                     value={adminFullName}
                     onChange={(e) => setAdminFullName(e.target.value)}
-                    placeholder="Same as contact person if blank"
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-white focus:outline-none focus:border-blue-500"
+                    placeholder="Defaults to contact person"
+                    className={inputCls}
                   />
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-1.5">
-                    Initial Admin Password (Min 8 chars)
+                  <label className="block text-xs font-medium text-stone-700 mb-1">
+                    Admin Password <span className="text-stone-400">(min 8 chars)</span>
                   </label>
                   <input
                     type="password"
                     minLength={8}
                     value={adminPassword}
                     onChange={(e) => setAdminPassword(e.target.value)}
-                    placeholder="Strong password for new account"
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-white focus:outline-none focus:border-blue-500"
+                    placeholder="Leave blank if email already has an account"
+                    className={inputCls}
                   />
                 </div>
               </div>
@@ -266,7 +267,7 @@ export default function RegisterInstitutionPage() {
               <button
                 type="submit"
                 disabled={loading}
-                className="w-full py-3 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-60 text-white font-semibold flex items-center justify-center gap-2 transition"
+                className="w-full py-2.5 rounded-md bg-blue-900 hover:bg-blue-950 disabled:opacity-60 text-white text-sm font-medium flex items-center justify-center gap-2 transition"
               >
                 {loading ? (
                   <>
