@@ -26,6 +26,9 @@ dist/
 .env.test.local
 .env.production.local
 
+# Netlify local link state
+.netlify/
+
 # IDE / System
 .vscode/
 .idea/
