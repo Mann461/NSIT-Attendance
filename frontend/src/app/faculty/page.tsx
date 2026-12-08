@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import TenantNavbar from "@/components/TenantNavbar";
 import AttendanceQRCode from "@/components/AttendanceQRCode";
+import SubjectReportExportBar from "@/components/SubjectReportExportBar";
 import { AuthUser, fetchWithAuth, getStoredUser, getWsUrl } from "@/config";
 
 export default function FacultyPortalPage() {
@@ -27,6 +28,8 @@ export default function FacultyPortalPage() {
     new Date().toISOString().slice(0, 10)
   );
   const [lectures, setLectures] = useState<any[]>([]);
+  const [classes, setClasses] = useState<any[]>([]);
+  const [subjects, setSubjects] = useState<any[]>([]);
   const [activeSession, setActiveSession] = useState<any>(null);
   const [liveWindow, setLiveWindow] = useState<{
     rotating_token: string;
@@ -79,7 +82,13 @@ export default function FacultyPortalPage() {
         const me = await meRes.json();
         setUser(me);
 
-        const res = await fetchWithAuth(`/api/v1/timetable/schedule?date=${dateStr}`);
+        const [res, clsRes, subRes] = await Promise.all([
+          fetchWithAuth(`/api/v1/timetable/schedule?date=${dateStr}`),
+          fetchWithAuth("/api/v1/institutions/current/classes"),
+          fetchWithAuth("/api/v1/institutions/current/subjects"),
+        ]);
+        if (clsRes.ok) setClasses(await clsRes.json());
+        if (subRes.ok) setSubjects(await subRes.json());
         if (!res.ok) {
           const d = await res.json().catch(() => ({}));
           setError(d.detail || "Unable to fetch timetable.");
@@ -612,6 +621,19 @@ export default function FacultyPortalPage() {
             </div>
           )}
         </section>
+
+        <SubjectReportExportBar
+          classes={classes}
+          subjects={subjects}
+          onError={(m) => {
+            setMsg("");
+            setError(m);
+          }}
+          onSuccess={(m) => {
+            setError("");
+            setMsg(m);
+          }}
+        />
       </main>
     </div>
   );

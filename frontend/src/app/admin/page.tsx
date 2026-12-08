@@ -11,7 +11,13 @@ import {
   RefreshCw,
 } from "lucide-react";
 import TenantNavbar from "@/components/TenantNavbar";
-import { AuthUser, fetchWithAuth, getStoredUser } from "@/config";
+import SubjectReportExportBar from "@/components/SubjectReportExportBar";
+import {
+  AuthUser,
+  downloadSubjectAttendanceReport,
+  fetchWithAuth,
+  getStoredUser,
+} from "@/config";
 
 type AdminTab = "overview" | "onboarding" | "bulk" | "academics" | "settings";
 
@@ -153,20 +159,15 @@ export default function InstitutionAdminPage() {
   }, [loadAll]);
 
   const handleDownloadReport = async (fmt: "excel" | "csv") => {
-    const res = await fetchWithAuth(`/api/v1/reports/export/${fmt}`);
+    const res = await downloadSubjectAttendanceReport(
+      fmt,
+      classes[0]?.id ?? null,
+      subjects[0]?.id ?? null,
+      subjects[0]?.code
+    );
     if (!res.ok) {
-      setError(`Unable to export ${fmt.toUpperCase()} report.`);
-      return;
+      setError(res.error || `Unable to export ${fmt.toUpperCase()} report.`);
     }
-    const blob = await res.blob();
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `attendance_report.${fmt === "excel" ? "xlsx" : "csv"}`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
   };
 
   const handleCreateInvite = async (e: React.FormEvent) => {
@@ -540,6 +541,19 @@ export default function InstitutionAdminPage() {
                 </p>
               </div>
             </div>
+
+            <SubjectReportExportBar
+              classes={classes}
+              subjects={subjects}
+              onError={(m) => {
+                setMsg("");
+                setError(m);
+              }}
+              onSuccess={(m) => {
+                setError("");
+                setMsg(m);
+              }}
+            />
 
             <div className="bg-white border border-stone-200 rounded-xl overflow-hidden">
               <div className="px-5 py-3.5 border-b border-stone-200 bg-stone-50/70">

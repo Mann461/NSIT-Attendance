@@ -173,3 +173,41 @@ export async function fetchWithAuth(
 
   return res;
 }
+
+export async function downloadSubjectAttendanceReport(
+  format: "excel" | "csv",
+  classId?: string | number | null,
+  subjectId?: string | number | null,
+  subjectCode?: string
+): Promise<{ ok: boolean; error?: string }> {
+  const params = new URLSearchParams();
+  if (classId) params.set("class_id", String(classId));
+  if (subjectId) params.set("subject_id", String(subjectId));
+  const qs = params.toString();
+  const path = `/api/v1/reports/export/${format}${qs ? `?${qs}` : ""}`;
+
+  const res = await fetchWithAuth(path);
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    return {
+      ok: false,
+      error: err.detail || `Unable to export ${format.toUpperCase()} attendance sheet.`,
+    };
+  }
+
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const ext = format === "excel" ? "xlsx" : "csv";
+  const safeSub = (subjectCode || (subjectId ? `Sub_${subjectId}` : "Subject")).replace(
+    /[^A-Za-z0-9_-]+/g,
+    "_"
+  );
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `Attendance_Sheet_${safeSub}.${ext}`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+  return { ok: true };
+}
