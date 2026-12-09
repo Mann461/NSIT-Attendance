@@ -4,6 +4,7 @@ from sqlalchemy.orm import Session
 from app.models.schema import (
     TimetableEntry, ScheduledLecture, LectureStatus, Class, Faculty,
 )
+from app.services.attendance_service import auto_close_expired_session_sync
 
 
 def get_today_schedule(
@@ -70,6 +71,7 @@ def get_today_schedule(
         opened_at_str = None
         duration_mins = None
         if lecture.attendance_session:
+            auto_close_expired_session_sync(db, lecture.attendance_session)
             active_token = lecture.attendance_session.token
             session_stat = lecture.attendance_session.status
             opened_at_str = (

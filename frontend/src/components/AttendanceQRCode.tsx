@@ -75,12 +75,21 @@ export default function AttendanceQRCode({
     );
   }
 
+  const safeSecondsRemaining =
+    typeof secondsRemaining === "number" && Number.isFinite(secondsRemaining)
+      ? Math.max(0, secondsRemaining)
+      : null;
+  const safeWindowSeconds =
+    typeof windowSeconds === "number" && Number.isFinite(windowSeconds) && windowSeconds > 0
+      ? windowSeconds
+      : 15;
+
   const pct =
-    secondsRemaining !== null && windowSeconds > 0
-      ? Math.max(0, Math.min(100, (secondsRemaining / windowSeconds) * 100))
+    safeSecondsRemaining !== null
+      ? Math.max(0, Math.min(100, (safeSecondsRemaining / safeWindowSeconds) * 100))
       : null;
 
-  const isExpiringSoon = secondsRemaining !== null && secondsRemaining <= 3;
+  const isExpiringSoon = safeSecondsRemaining !== null && safeSecondsRemaining <= 3;
 
   return (
     <div className="flex flex-col items-center w-full">
@@ -127,7 +136,7 @@ export default function AttendanceQRCode({
                   : "text-emerald-700"
               }`}
             >
-              {Math.max(0, Math.ceil(secondsRemaining || 0))}s
+              {Math.max(0, Math.ceil(safeSecondsRemaining || 0))}s
             </span>
           </div>
           <div

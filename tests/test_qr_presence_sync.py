@@ -259,3 +259,27 @@ def test_concurrent_window_generation_is_consistent_across_instances():
     assert len(codes) == 1, f"Concurrent requests generated divergent codes: {codes}"
     assert len(tokens) == 1
     assert len(windows) == 1
+
+
+def test_session_auto_closes_after_5_minutes():
+    sess_id, _ = _create_session_for_sync_test()
+    db = SessionLocal()
+    try:
+        sess = db.query(AttendanceSession).filter(AttendanceSession.id == sess_id).first()
+        lec_id = sess.scheduled_lecture_id
+        sess.duration_minutes = 5
+        sess.opened_at = utc_now() - datetime.timedelta(minutes=5, seconds=2)
+        db.commit()
+
+        # Calling live QR payload after 5 minutes triggers automatic CLOSED transition
+        with pytest.raises(HTTPException) as exc:
+            asyncio.run(get_faculty_live_qr_payload(db, sess_id, 1))
+        assert exc.value.status_code == 400
+
+        db.refresh(sess)
+        lec = db.query(ScheduledLecture).filter(ScheduledLecture.id == lec_id).first()
+        assert sess.status == "CLOSED"
+        assert sess.closed_at is not None
+        assert lec is not None and lec.status == "COMPLETED"
+    finally:
+        db.close()

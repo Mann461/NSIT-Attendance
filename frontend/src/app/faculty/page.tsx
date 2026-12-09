@@ -40,7 +40,9 @@ export default function FacultyPortalPage() {
     fetched_at_ms: number;
   } | null>(null);
   const [secondsLeft, setSecondsLeft] = useState<number>(15);
-  const [durationMins, setDurationMins] = useState<number>(10);
+  const [sessionRemainingSecs, setSessionRemainingSecs] = useState<number | null>(null);
+  const [liveClock, setLiveClock] = useState<string>("");
+  const [durationMins, setDurationMins] = useState<number>(5);
 
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<number | null>(null);
@@ -49,25 +51,66 @@ export default function FacultyPortalPage() {
 
   const fetchingQrRef = useRef(false);
   const qrTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const sessionCloseRef = useRef(false);
 
-  const loadSessionByToken = useCallback(async (tokenOrId: string | number) => {
-    const res = await fetchWithAuth(`/api/v1/attendance/session/${tokenOrId}/details`);
-    if (res.ok) {
-      const details = await res.json();
-      setActiveSession(details);
-      if (details.status === "ACTIVE" && details.rotating_token) {
-        setLiveWindow({
-          rotating_token: details.rotating_token,
-          presence_code: details.presence_code,
-          window_index: details.window_index,
-          window_seconds: details.window_seconds || 15,
-          seconds_remaining: details.seconds_remaining ?? 15,
-          fetched_at_ms: Date.now(),
-        });
-        setSecondsLeft(details.seconds_remaining ?? 15);
-      }
-    }
+  const calcFallbackWindowRemaining = (windowSeconds = 15) => {
+    const nowSec = Math.floor(Date.now() / 1000);
+    return Math.max(1, windowSeconds - (nowSec % windowSeconds));
+  };
+
+  const applyWindowPayload = useCallback((payload: any) => {
+    if (!payload?.rotating_token) return null;
+    const winSecs =
+      typeof payload.window_seconds === "number" && Number.isFinite(payload.window_seconds) && payload.window_seconds > 0
+        ? payload.window_seconds
+        : 15;
+    const rem =
+      typeof payload.seconds_remaining === "number" && Number.isFinite(payload.seconds_remaining)
+        ? Math.max(0, payload.seconds_remaining)
+        : calcFallbackWindowRemaining(winSecs);
+    setLiveWindow({
+      rotating_token: payload.rotating_token,
+      presence_code: payload.presence_code || "----",
+      window_index:
+        typeof payload.window_index === "number" && Number.isFinite(payload.window_index)
+          ? payload.window_index
+          : Math.floor(Date.now() / 1000 / winSecs),
+      window_seconds: winSecs,
+      seconds_remaining: rem,
+      fetched_at_ms: Date.now(),
+    });
+    setSecondsLeft(rem);
+    return rem;
   }, []);
+
+  const loadSessionByToken = useCallback(
+    async (tokenOrId: string | number) => {
+      const res = await fetchWithAuth(`/api/v1/attendance/session/${tokenOrId}/details`);
+      if (res.ok) {
+        const details = await res.json();
+        setActiveSession(details);
+        if (details.status === "ACTIVE") {
+          sessionCloseRef.current = false;
+          if (typeof details.remaining_seconds === "number" && Number.isFinite(details.remaining_seconds)) {
+            setSessionRemainingSecs(Math.max(0, details.remaining_seconds));
+          } else {
+            const totalMins =
+              typeof details.duration_minutes === "number" && Number.isFinite(details.duration_minutes)
+                ? details.duration_minutes
+                : 5;
+            setSessionRemainingSecs(totalMins * 60);
+          }
+          if (details.rotating_token) {
+            applyWindowPayload(details);
+          }
+        } else {
+          setSessionRemainingSecs(0);
+          setLiveWindow(null);
+        }
+      }
+    },
+    [applyWindowPayload]
+  );
 
   const fetchSchedule = useCallback(
     async (dateStr = selectedDate) => {
@@ -113,34 +156,47 @@ export default function FacultyPortalPage() {
     [selectedDate, router, activeSession, loadSessionByToken]
   );
 
-  const syncRotatingWindow = useCallback(async (sessionId: number) => {
-    if (fetchingQrRef.current) return;
-    fetchingQrRef.current = true;
-    try {
-      const res = await fetchWithAuth(`/api/v1/attendance/session/${sessionId}/rotating-token`);
-      if (res.ok) {
-        const data = await res.json();
-        setLiveWindow({
-          ...data,
-          fetched_at_ms: Date.now(),
-        });
-        const rem = typeof data.seconds_remaining === "number" ? data.seconds_remaining : 15;
-        setSecondsLeft(rem);
+  const syncRotatingWindow = useCallback(
+    async (sessionId: number) => {
+      if (fetchingQrRef.current) return;
+      fetchingQrRef.current = true;
+      try {
+        const res = await fetchWithAuth(`/api/v1/attendance/session/${sessionId}/rotating-token`);
+        if (res.ok) {
+          const data = await res.json();
+          const rem = applyWindowPayload(data) ?? 15;
 
-        if (qrTimerRef.current) clearTimeout(qrTimerRef.current);
-        qrTimerRef.current = setTimeout(() => {
-          syncRotatingWindow(sessionId);
-        }, Math.max(400, Math.round(rem * 1000) + 120));
+          if (qrTimerRef.current) clearTimeout(qrTimerRef.current);
+          qrTimerRef.current = setTimeout(() => {
+            syncRotatingWindow(sessionId);
+          }, Math.max(400, Math.round(rem * 1000) + 120));
+        } else if (res.status === 400) {
+          await loadSessionByToken(sessionId);
+        }
+      } finally {
+        fetchingQrRef.current = false;
       }
-    } finally {
-      fetchingQrRef.current = false;
-    }
-  }, []);
+    },
+    [applyWindowPayload, loadSessionByToken]
+  );
 
   useEffect(() => {
     setUser(getStoredUser());
     fetchSchedule(selectedDate);
   }, [selectedDate]);
+
+  useEffect(() => {
+    const formatClock = () =>
+      new Date().toLocaleTimeString("en-IN", {
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+        hour12: false,
+      });
+    setLiveClock(formatClock());
+    const id = setInterval(() => setLiveClock(formatClock()), 1000);
+    return () => clearInterval(id);
+  }, []);
 
   useEffect(() => {
     if (!activeSession || activeSession.status !== "ACTIVE") {
@@ -151,12 +207,35 @@ export default function FacultyPortalPage() {
     const sid = activeSession.session_id;
     syncRotatingWindow(sid);
 
+    let lastSessionTick = Date.now();
     const countdownInterval = setInterval(() => {
+      const now = Date.now();
+      const deltaSec = (now - lastSessionTick) / 1000;
+      lastSessionTick = now;
+
       setLiveWindow((prev) => {
-        if (!prev) return prev;
-        const elapsed = (Date.now() - prev.fetched_at_ms) / 1000;
-        setSecondsLeft(Math.max(0, prev.seconds_remaining - elapsed));
+        if (!prev) {
+          setSecondsLeft(calcFallbackWindowRemaining(15));
+          return prev;
+        }
+        const elapsed = (now - prev.fetched_at_ms) / 1000;
+        const nextRem = Math.max(0, prev.seconds_remaining - elapsed);
+        setSecondsLeft(Number.isFinite(nextRem) ? nextRem : calcFallbackWindowRemaining(15));
+        if (nextRem <= 0.1 && !fetchingQrRef.current) {
+          syncRotatingWindow(sid);
+        }
         return prev;
+      });
+
+      setSessionRemainingSecs((prev) => {
+        if (prev === null) return prev;
+        const next = Math.max(0, prev - deltaSec);
+        if (next <= 0 && !sessionCloseRef.current) {
+          sessionCloseRef.current = true;
+          loadSessionByToken(sid);
+          fetchSchedule(selectedDate);
+        }
+        return next;
       });
     }, 250);
 
@@ -177,11 +256,24 @@ export default function FacultyPortalPage() {
           const payload = JSON.parse(event.data);
           if (payload.type === "STUDENT_SCANNED" || payload.type === "SESSION_CLOSED") {
             loadSessionByToken(sid);
+            if (payload.type === "SESSION_CLOSED") {
+              fetchSchedule(selectedDate);
+            }
           } else if (
             payload.type === "QR_WINDOW_CHANGED" ||
             payload.type === "PRESENCE_CODE_WINDOW_CHANGED"
           ) {
-            syncRotatingWindow(sid);
+            if (payload.rotating_token && payload.presence_code) {
+              const rem = applyWindowPayload(payload);
+              if (rem !== null && qrTimerRef.current) {
+                clearTimeout(qrTimerRef.current);
+                qrTimerRef.current = setTimeout(() => {
+                  syncRotatingWindow(sid);
+                }, Math.max(400, Math.round(rem * 1000) + 120));
+              }
+            } else {
+              syncRotatingWindow(sid);
+            }
           }
         } catch {
           // ignore
@@ -198,7 +290,7 @@ export default function FacultyPortalPage() {
       window.removeEventListener("online", onWake);
       if (ws) ws.close();
     };
-  }, [activeSession?.session_id, activeSession?.status, syncRotatingWindow, loadSessionByToken]);
+  }, [activeSession?.session_id, activeSession?.status, syncRotatingWindow, loadSessionByToken, applyWindowPayload, fetchSchedule, selectedDate]);
 
   const handleConfirmLecture = async (lectureId: number, status: "CONFIRMED" | "CANCELLED") => {
     setBusyId(lectureId);
@@ -324,6 +416,12 @@ export default function FacultyPortalPage() {
             </h1>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            {liveClock && (
+              <div className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-white border border-stone-300 font-mono text-xs text-stone-700 tabular-nums">
+                <Clock className="w-3.5 h-3.5 text-emerald-700" />
+                {liveClock}
+              </div>
+            )}
             <div className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-white border border-stone-300">
               <Calendar className="w-3.5 h-3.5 text-stone-500" />
               <input
@@ -339,7 +437,7 @@ export default function FacultyPortalPage() {
               onChange={(e) => setDurationMins(Number(e.target.value))}
               className="px-2.5 py-1.5 rounded-md bg-white border border-stone-300 text-xs text-stone-800"
             >
-              <option value={5}>5 min session</option>
+              <option value={5}>5 min (auto-close)</option>
               <option value={10}>10 min session</option>
               <option value={15}>15 min session</option>
               <option value={30}>30 min session</option>
@@ -365,11 +463,10 @@ export default function FacultyPortalPage() {
               <div>
                 <div className="flex items-center gap-2.5">
                   <span
-                    className={`px-2 py-0.5 rounded font-mono text-[11px] font-semibold border ${
-                      activeSession.status === "ACTIVE"
+                    className={`px-2 py-0.5 rounded font-mono text-[11px] font-semibold border ${activeSession.status === "ACTIVE"
                         ? "bg-emerald-50 text-emerald-800 border-emerald-200"
                         : "bg-stone-100 text-stone-600 border-stone-200"
-                    }`}
+                      }`}
                   >
                     {activeSession.status}
                   </span>
@@ -387,6 +484,13 @@ export default function FacultyPortalPage() {
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
+                {activeSession.status === "ACTIVE" && sessionRemainingSecs !== null && (
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-amber-50 border border-amber-200 font-mono text-xs font-medium text-amber-900 tabular-nums">
+                    <Clock className="w-3.5 h-3.5 text-amber-700" />
+                    Closes in {String(Math.floor(Math.max(0, sessionRemainingSecs) / 60)).padStart(2, "0")}:
+                    {String(Math.floor(Math.max(0, sessionRemainingSecs) % 60)).padStart(2, "0")}
+                  </span>
+                )}
                 <Link
                   href={`/faculty/projector/${activeSession.session_id}`}
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-blue-900 hover:bg-blue-950 text-white text-xs font-medium"
@@ -432,7 +536,7 @@ export default function FacultyPortalPage() {
                       </p>
                       <p className="text-xs text-stone-500 mt-1.5 flex items-center gap-1 tabular-nums">
                         <Clock className="w-3.5 h-3.5 text-stone-400" />
-                        Next rotation in {Math.max(0, Math.ceil(secondsLeft))}s
+                        Next rotation in {Math.max(0, Math.ceil(Number.isFinite(secondsLeft) ? secondsLeft : calcFallbackWindowRemaining(15)))}s
                       </p>
                     </div>
                     <button
@@ -478,13 +582,12 @@ export default function FacultyPortalPage() {
                       </td>
                       <td className="px-4 py-2.5">
                         <span
-                          className={`px-2 py-0.5 rounded font-mono text-[11px] font-semibold ${
-                            st.status === "PRESENT"
+                          className={`px-2 py-0.5 rounded font-mono text-[11px] font-semibold ${st.status === "PRESENT"
                               ? "bg-emerald-50 text-emerald-800 border border-emerald-200"
                               : st.status === "ABSENT"
-                              ? "bg-red-50 text-red-800 border border-red-200"
-                              : "bg-stone-100 text-stone-600"
-                          }`}
+                                ? "bg-red-50 text-red-800 border border-red-200"
+                                : "bg-stone-100 text-stone-600"
+                            }`}
                         >
                           {st.status}
                         </span>

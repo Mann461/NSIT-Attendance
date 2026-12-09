@@ -1,14 +1,17 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
+  Camera,
   CheckCircle2,
   Loader2,
+  QrCode,
   RefreshCw,
   ShieldAlert,
   ShieldCheck,
   Smartphone,
+  X,
 } from "lucide-react";
 import TenantNavbar from "@/components/TenantNavbar";
 import { AuthUser, fetchWithAuth, getStoredUser } from "@/config";
@@ -23,6 +26,13 @@ export default function StudentDashboardPage() {
   const [registeringDevice, setRegisteringDevice] = useState(false);
   const [error, setError] = useState("");
   const [actionMsg, setActionMsg] = useState("");
+
+  // Live QR Camera Scanner state
+  const [scannerOpen, setScannerOpen] = useState(false);
+  const [scannerError, setScannerError] = useState("");
+  const [scannerStarting, setScannerStarting] = useState(false);
+  const [manualQrInput, setManualQrInput] = useState("");
+  const html5QrRef = useRef<any>(null);
 
   const loadAll = async () => {
     setLoading(true);
@@ -99,6 +109,96 @@ export default function StudentDashboardPage() {
     }
   };
 
+  const extractAttendanceToken = (raw: string): string => {
+    const trimmed = raw.trim();
+    if (!trimmed) return "";
+    const match = trimmed.match(/\/attendance\/([^/?#]+)/i);
+    if (match && match[1]) {
+      return decodeURIComponent(match[1]);
+    }
+    return trimmed;
+  };
+
+  const stopCameraScanner = async () => {
+    if (html5QrRef.current) {
+      try {
+        await html5QrRef.current.stop();
+      } catch {
+        // ignore if already stopped
+      }
+      try {
+        html5QrRef.current.clear();
+      } catch {
+        // ignore
+      }
+      html5QrRef.current = null;
+    }
+  };
+
+  useEffect(() => {
+    if (!scannerOpen) {
+      stopCameraScanner();
+      return;
+    }
+
+    let cancelled = false;
+    setScannerError("");
+    setScannerStarting(true);
+
+    const startScanner = async () => {
+      try {
+        const { Html5Qrcode } = await import("html5-qrcode");
+        if (cancelled) return;
+        const containerId = "student-qr-reader";
+        const scanner = new Html5Qrcode(containerId);
+        html5QrRef.current = scanner;
+
+        await scanner.start(
+          { facingMode: "environment" },
+          { fps: 10, qrbox: { width: 240, height: 240 }, aspectRatio: 1.0 },
+          async (decodedText: string) => {
+            if (cancelled) return;
+            const tok = extractAttendanceToken(decodedText);
+            if (!tok) return;
+            await stopCameraScanner();
+            setScannerOpen(false);
+            router.push(`/attendance/${encodeURIComponent(tok)}`);
+          },
+          () => {
+            // ignore frame decode misses while scanning
+          }
+        );
+      } catch (err: any) {
+        if (!cancelled) {
+          setScannerError(
+            err?.message ||
+              "Camera permission denied or no camera detected. Use the manual token/URL box below."
+          );
+        }
+      } finally {
+        if (!cancelled) setScannerStarting(false);
+      }
+    };
+
+    const timer = setTimeout(startScanner, 80);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+      stopCameraScanner();
+    };
+  }, [scannerOpen, router]);
+
+  const handleManualTokenSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const tok = extractAttendanceToken(manualQrInput);
+    if (!tok) {
+      setScannerError("Paste a valid classroom check-in URL or rotating QR token.");
+      return;
+    }
+    setScannerOpen(false);
+    router.push(`/attendance/${encodeURIComponent(tok)}`);
+  };
+
   const threshold = dashboard?.min_attendance_threshold ?? 75;
   const overallPct = dashboard?.overall_percentage ?? 0;
 
@@ -120,13 +220,48 @@ export default function StudentDashboardPage() {
               {dashboard?.student?.name || user?.full_name || "Student Record"}
             </h1>
           </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setScannerOpen(true)}
+              className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-md bg-blue-900 hover:bg-blue-950 text-xs font-medium text-white shadow-sm"
+            >
+              <Camera className="w-3.5 h-3.5" />
+              Scan Now
+            </button>
+            <button
+              type="button"
+              onClick={loadAll}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-white hover:bg-stone-50 border border-stone-300 text-xs font-medium text-stone-700"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              Refresh
+            </button>
+          </div>
+        </div>
+
+        {/* Direct Classroom Check-In Banner */}
+        <div className="p-4 sm:p-5 rounded-xl bg-white border border-stone-200 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-start gap-3">
+            <div className="w-10 h-10 rounded-lg bg-blue-50 border border-blue-200 flex items-center justify-center shrink-0">
+              <QrCode className="w-5 h-5 text-blue-900" />
+            </div>
+            <div>
+              <h2 className="text-sm font-semibold text-stone-900">
+                Mark Classroom Attendance
+              </h2>
+              <p className="text-xs text-stone-600 mt-0.5">
+                Open your phone or laptop camera to scan the 15-second rotating classroom QR and enter the live 4-digit code. Sessions close automatically 5 minutes after launch.
+              </p>
+            </div>
+          </div>
           <button
             type="button"
-            onClick={loadAll}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-white hover:bg-stone-50 border border-stone-300 text-xs font-medium text-stone-700"
+            onClick={() => setScannerOpen(true)}
+            className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-md bg-emerald-700 hover:bg-emerald-800 text-xs font-medium text-white shrink-0"
           >
-            <RefreshCw className="w-3.5 h-3.5" />
-            Refresh
+            <Camera className="w-4 h-4" />
+            Scan Now
           </button>
         </div>
 
@@ -325,6 +460,71 @@ export default function StudentDashboardPage() {
           </>
         )}
       </main>
+
+      {/* Live QR Camera Scanner Modal */}
+      {scannerOpen && (
+        <div className="fixed inset-0 z-50 bg-stone-950/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="w-full max-w-md bg-white border border-stone-200 rounded-2xl shadow-xl overflow-hidden">
+            <div className="px-5 py-4 border-b border-stone-200 flex items-center justify-between bg-stone-50">
+              <div className="flex items-center gap-2">
+                <Camera className="w-4 h-4 text-blue-900" />
+                <h2 className="text-sm font-semibold text-stone-950">
+                  Scan Classroom QR Code
+                </h2>
+              </div>
+              <button
+                type="button"
+                aria-label="Close QR scanner"
+                onClick={() => setScannerOpen(false)}
+                className="p-1.5 rounded-md hover:bg-stone-200 text-stone-600"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4">
+              {scannerStarting && (
+                <div className="py-6 flex items-center justify-center gap-2 text-xs text-stone-500">
+                  <Loader2 className="w-4 h-4 animate-spin text-blue-900" />
+                  Starting camera feed...
+                </div>
+              )}
+
+              <div
+                id="student-qr-reader"
+                className="w-full rounded-xl overflow-hidden border border-stone-200 bg-stone-900 min-h-[240px]"
+              />
+
+              {scannerError && (
+                <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-xs">
+                  {scannerError}
+                </div>
+              )}
+
+              <form onSubmit={handleManualTokenSubmit} className="pt-2 border-t border-stone-200 space-y-2">
+                <label className="block text-[11px] font-semibold uppercase tracking-wider text-stone-500">
+                  Or paste check-in URL / QR token manually
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={manualQrInput}
+                    onChange={(e) => setManualQrInput(e.target.value)}
+                    placeholder="https://.../attendance/rot_... or rot_..."
+                    className="flex-1 px-3 py-2 rounded-md border border-stone-300 bg-white text-xs text-stone-900 focus:outline-none focus:ring-2 focus:ring-blue-900/20"
+                  />
+                  <button
+                    type="submit"
+                    className="px-3.5 py-2 rounded-md bg-blue-900 hover:bg-blue-950 text-xs font-medium text-white shrink-0"
+                  >
+                    Continue
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

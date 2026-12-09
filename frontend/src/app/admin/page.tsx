@@ -492,11 +492,10 @@ export default function InstitutionAdminPage() {
               key={item.id}
               type="button"
               onClick={() => setTab(item.id as AdminTab)}
-              className={`pb-3 border-b-2 text-xs sm:text-sm font-medium transition ${
-                tab === item.id
+              className={`pb-3 border-b-2 text-xs sm:text-sm font-medium transition ${tab === item.id
                   ? "border-blue-900 text-blue-950"
                   : "border-transparent text-stone-500 hover:text-stone-800"
-              }`}
+                }`}
             >
               {item.label}
             </button>
@@ -773,11 +772,10 @@ export default function InstitutionAdminPage() {
                       </td>
                       <td className="px-4 py-2.5 font-mono">
                         <span
-                          className={`px-2 py-0.5 rounded text-[11px] font-semibold ${
-                            m.status === "ACTIVE"
+                          className={`px-2 py-0.5 rounded text-[11px] font-semibold ${m.status === "ACTIVE"
                               ? "bg-emerald-50 text-emerald-800 border border-emerald-200"
                               : "bg-red-50 text-red-800 border border-red-200"
-                          }`}
+                            }`}
                         >
                           {m.status}
                         </span>

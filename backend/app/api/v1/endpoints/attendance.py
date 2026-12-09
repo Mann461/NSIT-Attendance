@@ -23,7 +23,7 @@ from app.schemas.pydantic_models import (
 from app.services.attendance_service import (
     confirm_lecture, start_attendance_session, close_attendance_session,
     mark_student_attendance, edit_student_attendance, rotate_session_presence_code,
-    get_faculty_live_qr_payload,
+    get_faculty_live_qr_payload, auto_close_expired_session,
 )
 from app.services.rate_limiter import (
     attendance_rate_limiter, USER_MAX_REQUESTS, USER_WINDOW_SECONDS,
@@ -124,6 +124,7 @@ async def api_get_session_details(
     if not session:
         raise HTTPException(status_code=404, detail="Attendance session not found.")
 
+    await auto_close_expired_session(db, session)
     lecture = session.scheduled_lecture
     timetable = lecture.timetable_entry
     class_id = timetable.class_id
@@ -169,6 +170,8 @@ async def api_get_session_details(
         "session_id": session.id,
         "token": session.token if is_faculty_or_admin else None,
         "status": session.status,
+        "opened_at": session.opened_at.isoformat() if session.opened_at else None,
+        "closed_at": session.closed_at.isoformat() if session.closed_at else None,
         "duration_minutes": session.duration_minutes,
         "remaining_seconds": remaining_seconds,
         "lecture": {

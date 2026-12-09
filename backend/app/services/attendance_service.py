@@ -121,12 +121,11 @@ async def get_faculty_live_qr_payload(
         if now_ts is not None
         else utc_now()
     )
-    if session.opened_at and session.duration_minutes:
-        expires_at = session.opened_at + datetime.timedelta(minutes=session.duration_minutes)
-        if now_dt > expires_at:
-            session.status = SessionStatus.EXPIRED.value
-            db.commit()
-            raise HTTPException(status_code=400, detail="This attendance session has expired.")
+    if await auto_close_expired_session(db, session, now_dt=now_dt):
+        raise HTTPException(
+            status_code=400,
+            detail="This attendance session has closed automatically after its time window.",
+        )
 
     win = get_qr_window_info(window_seconds=settings.QR_ROTATION_SECONDS, now_ts=now_ts)
     rotating_token = generate_rotating_qr_token(
@@ -243,10 +242,17 @@ async def start_attendance_session(
 
     if lecture.attendance_session:
         session = lecture.attendance_session
-        session.status = SessionStatus.ACTIVE.value
-        session.opened_at = now
-        session.closed_at = None
-        session.duration_minutes = duration_minutes
+        already_running = (
+            session.status == SessionStatus.ACTIVE.value
+            and session.opened_at is not None
+            and session.duration_minutes is not None
+            and now < (session.opened_at + datetime.timedelta(minutes=session.duration_minutes))
+        )
+        if not already_running:
+            session.status = SessionStatus.ACTIVE.value
+            session.opened_at = now
+            session.closed_at = None
+            session.duration_minutes = duration_minutes
         session.presence_challenge_required = True
     else:
         token = generate_secure_session_token()
@@ -363,6 +369,97 @@ async def rotate_session_presence_code(
     return session
 
 
+def _finalize_session_closure_sync(
+    db: Session,
+    session: AttendanceSession,
+    closed_at: datetime.datetime,
+    user_id: Optional[int] = None,
+    action: str = "ATTENDANCE_SESSION_CLOSED",
+    details: str = "Session manually/automatically closed",
+) -> AttendanceSession:
+    session.status = SessionStatus.CLOSED.value
+    session.closed_at = closed_at
+
+    lecture = session.scheduled_lecture
+    if lecture:
+        lecture.status = LectureStatus.COMPLETED.value
+        class_id = lecture.timetable_entry.class_id
+        students = db.query(Student).filter(
+            Student.institution_id == session.institution_id,
+            Student.class_id == class_id,
+        ).all()
+
+        existing_records = db.query(AttendanceRecord).filter(
+            AttendanceRecord.institution_id == session.institution_id,
+            AttendanceRecord.session_id == session.id,
+        ).all()
+        existing_student_ids = {r.student_id for r in existing_records}
+
+        for student in students:
+            if student.id not in existing_student_ids:
+                db.add(AttendanceRecord(
+                    institution_id=session.institution_id,
+                    session_id=session.id,
+                    student_id=student.id,
+                    device_id=None,
+                    status=AttendanceStatus.ABSENT.value,
+                    source=AttendanceSource.MANUAL_FACULTY.value,
+                    remarks="Auto-marked absent on session close",
+                ))
+
+    db.add(AuditLog(
+        institution_id=session.institution_id,
+        user_id=user_id,
+        action=action,
+        entity="AttendanceSession",
+        entity_id=str(session.id),
+        details=details,
+    ))
+    db.commit()
+    db.refresh(session)
+    return session
+
+
+def auto_close_expired_session_sync(
+    db: Session,
+    session: Optional[AttendanceSession],
+    now_dt: Optional[datetime.datetime] = None,
+) -> bool:
+    """Closes an ACTIVE session once its configured duration (default 5 minutes) elapses."""
+    if not session or session.status != SessionStatus.ACTIVE.value:
+        return False
+    if not session.opened_at or not session.duration_minutes:
+        return False
+    check_now = now_dt or utc_now()
+    expires_at = session.opened_at + datetime.timedelta(minutes=session.duration_minutes)
+    if check_now >= expires_at:
+        _finalize_session_closure_sync(
+            db=db,
+            session=session,
+            closed_at=expires_at,
+            user_id=None,
+            action="ATTENDANCE_SESSION_AUTO_CLOSED",
+            details=f"Session auto-closed after {session.duration_minutes}-minute window",
+        )
+        return True
+    return False
+
+
+async def auto_close_expired_session(
+    db: Session,
+    session: Optional[AttendanceSession],
+    now_dt: Optional[datetime.datetime] = None,
+) -> bool:
+    closed = auto_close_expired_session_sync(db, session, now_dt=now_dt)
+    if closed and session is not None:
+        await ws_manager.broadcast_attendance_update(
+            session.id,
+            {"type": "SESSION_CLOSED", "message": "Attendance session auto-closed after time limit"},
+            institution_id=session.institution_id,
+        )
+    return closed
+
+
 async def close_attendance_session(
     db: Session,
     session_id: int,
@@ -376,45 +473,14 @@ async def close_attendance_session(
     if not session:
         raise HTTPException(status_code=404, detail="Attendance session not found")
 
-    session.status = SessionStatus.CLOSED.value
-    session.closed_at = utc_now()
-
-    lecture = session.scheduled_lecture
-    lecture.status = LectureStatus.COMPLETED.value
-
-    class_id = lecture.timetable_entry.class_id
-    students = db.query(Student).filter(
-        Student.institution_id == institution_id,
-        Student.class_id == class_id,
-    ).all()
-
-    existing_records = db.query(AttendanceRecord).filter(
-        AttendanceRecord.institution_id == institution_id,
-        AttendanceRecord.session_id == session.id,
-    ).all()
-    existing_student_ids = {r.student_id for r in existing_records}
-
-    for student in students:
-        if student.id not in existing_student_ids:
-            db.add(AttendanceRecord(
-                institution_id=session.institution_id,
-                session_id=session.id,
-                student_id=student.id,
-                device_id=None,
-                status=AttendanceStatus.ABSENT.value,
-                source=AttendanceSource.MANUAL_FACULTY.value,
-                remarks="Auto-marked absent on session close",
-            ))
-
-    db.add(AuditLog(
-        institution_id=session.institution_id,
+    _finalize_session_closure_sync(
+        db=db,
+        session=session,
+        closed_at=utc_now(),
         user_id=user_id,
         action="ATTENDANCE_SESSION_CLOSED",
-        entity="AttendanceSession",
-        entity_id=str(session.id),
-        details="Session manually/automatically closed",
-    ))
-    db.commit()
+        details="Session manually closed by authorized staff",
+    )
 
     await ws_manager.broadcast_attendance_update(
         session.id,
@@ -470,10 +536,7 @@ async def mark_student_attendance(
         if now_ts is not None
         else utc_now()
     )
-    expires_at = session.opened_at + datetime.timedelta(minutes=session.duration_minutes)
-    if now > expires_at:
-        session.status = SessionStatus.EXPIRED.value
-        db.commit()
+    if await auto_close_expired_session(db, session, now_dt=now):
         raise HTTPException(status_code=400, detail="This attendance session has expired.")
 
     student = db.query(Student).filter(
