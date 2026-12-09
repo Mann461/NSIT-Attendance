@@ -3,7 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { AlertCircle, ArrowLeft, CheckCircle2, Loader2 } from "lucide-react";
-import { API_BASE_URL } from "@/config";
+import { API_BASE_URL, formatApiError } from "@/config";
 
 export default function RegisterInstitutionPage() {
   const [name, setName] = useState("");
@@ -42,9 +42,9 @@ export default function RegisterInstitutionPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setError(data.detail || "Unable to submit institution registration.");
+        setError(formatApiError(data?.detail, "Unable to submit institution registration."));
         return;
       }
       setSuccessData(data);
@@ -103,17 +103,19 @@ export default function RegisterInstitutionPage() {
                 <div>
                   <span className="text-stone-500 block">Institution</span>
                   <span className="font-semibold text-stone-900">
-                    {successData.institution?.name || name}
+                    {successData.institution?.name || successData.name || name}
                   </span>
                 </div>
                 <div>
                   <span className="text-stone-500 block">Slug</span>
-                  <span className="font-mono text-blue-900">{successData.institution?.slug}</span>
+                  <span className="font-mono text-blue-900">
+                    {successData.institution?.slug || successData.slug || "—"}
+                  </span>
                 </div>
                 <div>
                   <span className="text-stone-500 block">Approval Status</span>
                   <span className="font-mono font-semibold text-amber-800">
-                    {successData.institution?.status || "PENDING"}
+                    {successData.institution?.status || successData.status || "PENDING"}
                   </span>
                 </div>
                 <div>
@@ -145,6 +147,7 @@ export default function RegisterInstitutionPage() {
                   <input
                     type="text"
                     required
+                    minLength={2}
                     value={name}
                     onChange={(e) => setName(e.target.value)}
                     placeholder="e.g. Horizon Institute of Technology"
@@ -202,6 +205,7 @@ export default function RegisterInstitutionPage() {
                   <input
                     type="text"
                     required
+                    minLength={5}
                     value={phone}
                     onChange={(e) => setPhone(e.target.value)}
                     placeholder="+91 98765 43210"
@@ -216,6 +220,7 @@ export default function RegisterInstitutionPage() {
                   <input
                     type="text"
                     required
+                    minLength={2}
                     value={contactPerson}
                     onChange={(e) => setContactPerson(e.target.value)}
                     placeholder="Dr. Ananya Mehta"

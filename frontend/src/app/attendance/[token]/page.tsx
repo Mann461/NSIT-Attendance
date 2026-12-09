@@ -14,7 +14,7 @@ import {
   Smartphone,
   XCircle,
 } from "lucide-react";
-import { fetchWithAuth, getStoredUser } from "@/config";
+import { fetchWithAuth, formatApiError, getStoredUser } from "@/config";
 
 export default function StudentAttendanceLandingPage() {
   const params = useParams();
@@ -65,7 +65,7 @@ export default function StudentAttendanceLandingPage() {
 
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
-        throw new Error(data.detail || "Unable to verify trusted device status.");
+        throw new Error(formatApiError(data?.detail, "Unable to verify trusted device status."));
       }
 
       const statusData = await res.json();
@@ -104,7 +104,7 @@ export default function StudentAttendanceLandingPage() {
 
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        throw new Error(data.detail || "Device registration failed.");
+        throw new Error(formatApiError(data?.detail, "Device registration failed."));
       }
 
       if (data.device_token) localStorage.setItem("smartattend_device_token", data.device_token);
@@ -145,7 +145,7 @@ export default function StudentAttendanceLandingPage() {
 
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        throw new Error(data.detail || "Unable to verify and mark attendance.");
+        throw new Error(formatApiError(data?.detail, "Unable to verify and mark attendance."));
       }
 
       setResult(data);

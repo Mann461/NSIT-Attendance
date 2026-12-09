@@ -174,6 +174,37 @@ export async function fetchWithAuth(
   return res;
 }
 
+export function formatApiError(detail: unknown, fallback = "Request failed."): string {
+  if (typeof detail === "string" && detail.trim()) {
+    return detail;
+  }
+  if (Array.isArray(detail)) {
+    const msgs = detail
+      .map((item) => {
+        if (typeof item === "string") return item;
+        if (item && typeof item === "object") {
+          const obj = item as { msg?: string; loc?: unknown[] };
+          const msg = obj.msg || JSON.stringify(obj);
+          if (Array.isArray(obj.loc) && obj.loc.length > 0) {
+            const field = String(obj.loc[obj.loc.length - 1]);
+            return field && field !== "body" ? `${field}: ${msg}` : msg;
+          }
+          return msg;
+        }
+        return String(item);
+      })
+      .filter(Boolean);
+    if (msgs.length > 0) return msgs.join(" · ");
+  }
+  if (detail && typeof detail === "object") {
+    const obj = detail as { msg?: string; message?: string };
+    if (obj.msg) return String(obj.msg);
+    if (obj.message) return String(obj.message);
+    return JSON.stringify(detail);
+  }
+  return fallback;
+}
+
 export async function downloadSubjectAttendanceReport(
   format: "excel" | "csv",
   classId?: string | number | null,
@@ -191,7 +222,10 @@ export async function downloadSubjectAttendanceReport(
     const err = await res.json().catch(() => ({}));
     return {
       ok: false,
-      error: err.detail || `Unable to export ${format.toUpperCase()} attendance sheet.`,
+      error: formatApiError(
+        err?.detail,
+        `Unable to export ${format.toUpperCase()} attendance sheet.`
+      ),
     };
   }
 

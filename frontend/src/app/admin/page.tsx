@@ -16,6 +16,7 @@ import {
   AuthUser,
   downloadSubjectAttendanceReport,
   fetchWithAuth,
+  formatApiError,
   getStoredUser,
 } from "@/config";
 
@@ -186,7 +187,7 @@ export default function InstitutionAdminPage() {
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      setError(data.detail || "Failed to issue invite.");
+      setError(formatApiError(data?.detail, "Failed to issue invite."));
       return;
     }
     setLastInviteToken(data.invite_token || null);
@@ -219,7 +220,7 @@ export default function InstitutionAdminPage() {
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      setError(data.detail || "Failed to create manual account invite.");
+      setError(formatApiError(data?.detail, "Failed to create manual account invite."));
       return;
     }
     setLastInviteToken(data.invite_token || null);
@@ -240,7 +241,7 @@ export default function InstitutionAdminPage() {
       await loadAll();
     } else {
       const d = await res.json().catch(() => ({}));
-      setError(d.detail || "Unable to update member role.");
+      setError(formatApiError(d?.detail, "Unable to update member role."));
     }
   };
 
@@ -254,7 +255,7 @@ export default function InstitutionAdminPage() {
       await loadAll();
     } else {
       const d = await res.json().catch(() => ({}));
-      setError(d.detail || `Unable to ${action} member.`);
+      setError(formatApiError(d?.detail, `Unable to ${action} member.`));
     }
   };
 
@@ -282,7 +283,7 @@ export default function InstitutionAdminPage() {
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setError(data.detail || "Bulk preview failed.");
+        setError(formatApiError(data?.detail, "Bulk preview failed."));
         return;
       }
       setBulkPreview(data);
@@ -307,7 +308,7 @@ export default function InstitutionAdminPage() {
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setError(data.detail || "Bulk import commit failed.");
+        setError(formatApiError(data?.detail, "Bulk import commit failed."));
         return;
       }
       setMsg(
@@ -343,7 +344,7 @@ export default function InstitutionAdminPage() {
       await loadAll();
     } else {
       const d = await res.json().catch(() => ({}));
-      setError(d.detail || "Unable to create class.");
+      setError(formatApiError(d?.detail, "Unable to create class."));
     }
   };
 
@@ -366,7 +367,7 @@ export default function InstitutionAdminPage() {
       await loadAll();
     } else {
       const d = await res.json().catch(() => ({}));
-      setError(d.detail || "Unable to add subject.");
+      setError(formatApiError(d?.detail, "Unable to add subject."));
     }
   };
 
@@ -392,7 +393,7 @@ export default function InstitutionAdminPage() {
       await loadAll();
     } else {
       const d = await res.json().catch(() => ({}));
-      setError(d.detail || "Unable to create timetable entry.");
+      setError(formatApiError(d?.detail, "Unable to create timetable entry."));
     }
   };
 
@@ -414,7 +415,7 @@ export default function InstitutionAdminPage() {
       await loadAll();
     } else {
       const d = await res.json().catch(() => ({}));
-      setError(d.detail || "Unable to save settings.");
+      setError(formatApiError(d?.detail, "Unable to save settings."));
     }
   };
 

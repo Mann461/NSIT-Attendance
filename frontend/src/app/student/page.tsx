@@ -14,7 +14,7 @@ import {
   X,
 } from "lucide-react";
 import TenantNavbar from "@/components/TenantNavbar";
-import { AuthUser, fetchWithAuth, getStoredUser } from "@/config";
+import { AuthUser, fetchWithAuth, formatApiError, getStoredUser } from "@/config";
 
 export default function StudentDashboardPage() {
   const router = useRouter();
@@ -64,7 +64,7 @@ export default function StudentDashboardPage() {
         setDashboard(await dashRes.json());
       } else {
         const dErr = await dashRes.json().catch(() => ({}));
-        setError(dErr.detail || "Unable to load student academic profile.");
+        setError(formatApiError(dErr?.detail, "Unable to load student academic profile."));
       }
       if (schedRes.ok) {
         const schedJson = await schedRes.json();
@@ -97,7 +97,7 @@ export default function StudentDashboardPage() {
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setError(data.detail || "Unable to register device.");
+        setError(formatApiError(data?.detail, "Unable to register device."));
         return;
       }
       if (data.device_token) localStorage.setItem("smartattend_device_token", data.device_token);

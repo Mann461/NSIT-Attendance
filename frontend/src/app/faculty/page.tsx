@@ -19,7 +19,7 @@ import {
 import TenantNavbar from "@/components/TenantNavbar";
 import AttendanceQRCode from "@/components/AttendanceQRCode";
 import SubjectReportExportBar from "@/components/SubjectReportExportBar";
-import { AuthUser, fetchWithAuth, getStoredUser, getWsUrl } from "@/config";
+import { AuthUser, fetchWithAuth, formatApiError, getStoredUser, getWsUrl } from "@/config";
 
 export default function FacultyPortalPage() {
   const router = useRouter();
@@ -134,7 +134,7 @@ export default function FacultyPortalPage() {
         if (subRes.ok) setSubjects(await subRes.json());
         if (!res.ok) {
           const d = await res.json().catch(() => ({}));
-          setError(d.detail || "Unable to fetch timetable.");
+          setError(formatApiError(d?.detail, "Unable to fetch timetable."));
           return;
         }
         const data = await res.json();
@@ -307,7 +307,7 @@ export default function FacultyPortalPage() {
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setError(data.detail || "Unable to update lecture status.");
+        setError(formatApiError(data?.detail, "Unable to update lecture status."));
         return;
       }
       setMsg(data.message || "Lecture updated.");
@@ -329,7 +329,7 @@ export default function FacultyPortalPage() {
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setError(data.detail || "Unable to start attendance session.");
+        setError(formatApiError(data?.detail, "Unable to start attendance session."));
         return;
       }
       setMsg("15-second synchronized QR session started.");
@@ -397,7 +397,7 @@ export default function FacultyPortalPage() {
     if (res.ok) {
       setMsg(`Trusted device reset for ${studentName}. Student can bind a new phone.`);
     } else {
-      setError(data.detail || "Unable to reset device.");
+      setError(formatApiError(data?.detail, "Unable to reset device."));
     }
   };
 

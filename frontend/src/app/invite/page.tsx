@@ -12,7 +12,7 @@ import {
   Loader2,
   Mail,
 } from "lucide-react";
-import { API_BASE_URL } from "@/config";
+import { API_BASE_URL, formatApiError } from "@/config";
 
 interface VerifiedInvite {
   valid: boolean;
@@ -50,9 +50,9 @@ function InviteAcceptContent() {
       const res = await fetch(
         `${API_BASE_URL}/api/v1/onboarding/invites/verify?token=${encodeURIComponent(clean)}`
       );
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setError(data.detail || "Invitation token is invalid or expired.");
+        setError(formatApiError(data?.detail, "Invitation token is invalid or expired."));
         return;
       }
       setInviteInfo(data);
@@ -92,9 +92,9 @@ function InviteAcceptContent() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setError(data.detail || "Unable to accept invitation.");
+        setError(formatApiError(data?.detail, "Unable to accept invitation."));
         return;
       }
       setAccepted(data);

@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { CheckCircle2, Loader2, RefreshCw, XCircle } from "lucide-react";
 import TenantNavbar from "@/components/TenantNavbar";
-import { AuthUser, fetchWithAuth, getStoredUser } from "@/config";
+import { AuthUser, fetchWithAuth, formatApiError, getStoredUser } from "@/config";
 
 export default function PlatformAdminPage() {
   const router = useRouter();
@@ -73,9 +73,9 @@ export default function PlatformAdminPage() {
         reason: status === "ACTIVE" ? "Approved by Platform Admin" : "Suspended by Platform Admin",
       }),
     });
-    const data = await res.json();
+    const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      setErrorMsg(data.detail || "Failed to update institution status.");
+      setErrorMsg(formatApiError(data?.detail, "Failed to update institution status."));
       return;
     }
     setActionMsg(data.message || `Institution updated to ${status}`);

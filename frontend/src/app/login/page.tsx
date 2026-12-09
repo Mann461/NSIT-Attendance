@@ -6,6 +6,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { AlertCircle, ArrowRight, Building2, Loader2 } from "lucide-react";
 import {
   API_BASE_URL,
+  formatApiError,
   MembershipSummary,
   resolveHomeRoute,
   saveAuthSession,
@@ -64,9 +65,9 @@ function LoginForm() {
         body: JSON.stringify(payload),
       });
 
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setError(data.detail || "Invalid credentials or inactive membership.");
+        setError(formatApiError(data?.detail, "Invalid credentials or inactive membership."));
         return;
       }
 
@@ -100,9 +101,9 @@ function LoginForm() {
         credentials: "include",
         body: JSON.stringify({ institution_id: institutionId }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setError(data.detail || "Unable to select institution.");
+        setError(formatApiError(data?.detail, "Unable to select institution."));
         return;
       }
       saveAuthSession(data);
