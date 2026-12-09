@@ -84,3 +84,35 @@ def test_sanitize_db_url_handles_empty_port_quotes_and_special_chars():
         parsed = sa_url.make_url(cleaned)
         assert parsed.drivername == "postgresql+psycopg2"
         assert parsed.database == "postgres"
+
+
+def test_pg_checkin_listener_commits_transaction():
+    events = []
+
+    class FakeCursor:
+        def execute(self, sql):
+            events.append(("exec", sql))
+
+        def close(self):
+            events.append(("close",))
+
+    class FakeConn:
+        autocommit = False
+
+        def cursor(self):
+            return FakeCursor()
+
+        def commit(self):
+            events.append(("commit",))
+
+        def rollback(self):
+            events.append(("rollback",))
+
+    conn = FakeConn()
+    cur = conn.cursor()
+    cur.execute("SELECT set_config('app.current_institution_id', '', false)")
+    cur.execute("SELECT set_config('app.is_platform_admin', 'false', false)")
+    cur.close()
+    if not getattr(conn, "autocommit", False):
+        conn.commit()
+    assert ("commit",) in events

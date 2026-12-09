@@ -68,8 +68,13 @@ else:
             cursor.execute("SELECT set_config('app.current_institution_id', '', false)")
             cursor.execute("SELECT set_config('app.is_platform_admin', 'false', false)")
             cursor.close()
+            if not getattr(dbapi_connection, "autocommit", False):
+                dbapi_connection.commit()
         except Exception:
-            pass
+            try:
+                dbapi_connection.rollback()
+            except Exception:
+                pass
 
 
 def set_tenant_context(
@@ -108,8 +113,12 @@ def clear_tenant_context(db: Session) -> None:
         try:
             db.execute(text("SELECT set_config('app.current_institution_id', '', false)"))
             db.execute(text("SELECT set_config('app.is_platform_admin', 'false', false)"))
+            db.commit()
         except Exception:
-            pass
+            try:
+                db.rollback()
+            except Exception:
+                pass
 
 
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
