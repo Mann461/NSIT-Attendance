@@ -8,15 +8,34 @@ load_dotenv()
 
 
 def _sanitize_db_url(db_url: str) -> str:
-    db_url = db_url.strip()
-    m = re.match(r"^(postgres(?:ql)?(?:\+\w+)?://)([^:]+):(\[?.*?\]?)@([^/@]+(?::\d+)?(?:/.*)?)$", db_url)
-    if m:
-        prefix, user, raw_pwd, host_and_rest = m.groups()
-        if raw_pwd.startswith("[") and raw_pwd.endswith("]"):
-            raw_pwd = raw_pwd[1:-1]
-        unquoted = urllib.parse.unquote(raw_pwd)
-        encoded_pwd = urllib.parse.quote_plus(unquoted)
-        db_url = f"{prefix}{user}:{encoded_pwd}@{host_and_rest}"
+    db_url = db_url.strip().strip('"').strip("'").strip()
+    if "://" in db_url and db_url.lower().startswith("postgres"):
+        scheme_end = db_url.index("://") + 3
+        prefix = db_url[:scheme_end]
+        rest = db_url[scheme_end:]
+        if "@" in rest:
+            userinfo, host_and_rest = rest.rsplit("@", 1)
+            host_and_rest = re.sub(
+                r"^([^/:?\[]+|\[[^\]]+\]):(?=(?:/|\?|$))",
+                r"\1",
+                host_and_rest,
+            )
+            if ":" in userinfo:
+                user, raw_pwd = userinfo.split(":", 1)
+                if raw_pwd.startswith("[") and raw_pwd.endswith("]"):
+                    raw_pwd = raw_pwd[1:-1]
+                unquoted = urllib.parse.unquote(raw_pwd)
+                encoded_pwd = urllib.parse.quote_plus(unquoted)
+                db_url = f"{prefix}{user}:{encoded_pwd}@{host_and_rest}"
+            else:
+                db_url = f"{prefix}{userinfo}@{host_and_rest}"
+        else:
+            rest = re.sub(
+                r"^([^/:?\[]+|\[[^\]]+\]):(?=(?:/|\?|$))",
+                r"\1",
+                rest,
+            )
+            db_url = f"{prefix}{rest}"
 
     if db_url.startswith("postgres://"):
         db_url = db_url.replace("postgres://", "postgresql+psycopg2://", 1)

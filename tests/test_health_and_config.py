@@ -67,3 +67,20 @@ def test_postgres_url_never_silently_falls_back_to_sqlite(monkeypatch):
         monkeypatch.setenv("DATABASE_URL", "sqlite:///./smartattend_test.db")
         importlib.reload(cfg_mod)
         importlib.reload(db_mod)
+
+
+def test_sanitize_db_url_handles_empty_port_quotes_and_special_chars():
+    from sqlalchemy.engine import url as sa_url
+    from app.config import _sanitize_db_url
+
+    cases = [
+        '"postgresql://user:pass@db.example.com:5432/postgres"',
+        "postgresql://user:pass@db.example.com:/postgres?sslmode=require",
+        "postgresql://user:[p@ss/w:rd]@db.example.com:/postgres",
+        "postgresql://user:pass@[::1]:5432/postgres",
+    ]
+    for raw in cases:
+        cleaned = _sanitize_db_url(raw)
+        parsed = sa_url.make_url(cleaned)
+        assert parsed.drivername == "postgresql+psycopg2"
+        assert parsed.database == "postgres"
