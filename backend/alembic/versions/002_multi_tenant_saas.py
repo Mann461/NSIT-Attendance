@@ -83,18 +83,29 @@ def _drop_single_col_uniques(conn, inspector, table_name: str, target_cols: set[
             name = uq.get("name")
             if not name and conn.dialect.name == "sqlite":
                 name = f"uq_{table_name}_{cols[0]}"
-            if name:
+            if name and name not in uq_names_to_drop:
                 uq_names_to_drop.append(name)
 
+    uq_names_set = set(uq_names_to_drop)
     idx_names_to_drop = []
     for idx in idxs:
         cols = idx.get("column_names") or []
         if idx.get("unique") and len(cols) == 1 and cols[0] in target_cols:
             name = idx.get("name")
-            if name and not name.startswith("sqlite_autoindex_"):
+            if (
+                name
+                and not name.startswith("sqlite_autoindex_")
+                and name not in uq_names_set
+                and name not in idx_names_to_drop
+            ):
                 idx_names_to_drop.append(name)
 
-    if uq_names_to_drop or idx_names_to_drop:
+    if conn.dialect.name == "postgresql":
+        for uq_name in uq_names_to_drop:
+            op.execute(sa.text(f'ALTER TABLE "{table_name}" DROP CONSTRAINT IF EXISTS "{uq_name}"'))
+        for idx_name in idx_names_to_drop:
+            op.execute(sa.text(f'DROP INDEX IF EXISTS "{idx_name}"'))
+    elif uq_names_to_drop or idx_names_to_drop:
         batch_kwargs = {"schema": None}
         if conn.dialect.name == "sqlite":
             batch_kwargs["naming_convention"] = SQLITE_NAMING_CONVENTION

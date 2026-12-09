@@ -5,7 +5,7 @@ from typing import Optional, Dict, Any
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 
-from app.database import utc_now
+from app.database import utc_now, set_tenant_context, clear_tenant_context
 from app.auth.security import (
     generate_invite_token, hash_token, hash_password, verify_password,
 )
@@ -66,6 +66,7 @@ def register_institution(
     )
     db.add(inst)
     db.flush()
+    set_tenant_context(db, inst.id, local=False)
 
     settings_row = InstitutionSettings(
         institution_id=inst.id,
@@ -229,9 +230,12 @@ def create_institution_invite(
 
 def verify_invite_token(db: Session, raw_token: str) -> Dict[str, Any]:
     token_h = hash_token((raw_token or "").strip())
+    set_tenant_context(db, None, is_platform_admin=True, local=False)
     invite = db.query(InstitutionInvite).filter(InstitutionInvite.token_hash == token_h).first()
     if not invite:
+        clear_tenant_context(db)
         raise HTTPException(status_code=404, detail="Invalid invitation token.")
+    set_tenant_context(db, invite.institution_id, local=False)
 
     if invite.status == InviteStatus.REVOKED.value:
         raise HTTPException(status_code=400, detail="This invitation has been revoked.")
@@ -273,9 +277,12 @@ def accept_invite_token(
     client_ip: Optional[str] = None,
 ) -> Dict[str, Any]:
     token_h = hash_token((raw_token or "").strip())
+    set_tenant_context(db, None, is_platform_admin=True, local=False)
     invite = db.query(InstitutionInvite).filter(InstitutionInvite.token_hash == token_h).first()
     if not invite:
+        clear_tenant_context(db)
         raise HTTPException(status_code=404, detail="Invalid invitation token.")
+    set_tenant_context(db, invite.institution_id, local=False)
 
     if invite.status == InviteStatus.REVOKED.value:
         raise HTTPException(status_code=400, detail="This invitation has been revoked.")

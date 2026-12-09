@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, status, Response, Request
 from sqlalchemy.orm import Session
 
 from app.config import settings
-from app.database import get_db, utc_now
+from app.database import get_db, utc_now, set_tenant_context, clear_tenant_context
 from app.models.schema import (
     User, Student, Faculty, Device, UserSession, AuditLog,
     Institution, InstitutionStatus, InstitutionMembership, MembershipRole, MembershipStatus,
@@ -134,6 +134,13 @@ def _issue_session_tokens(
     request: Request,
     memberships: List[InstitutionMembership],
 ) -> dict:
+    # Establish active tenant / platform context before touching RLS-protected Student/Device/Membership rows
+    set_tenant_context(
+        db,
+        institution.id if institution else None,
+        is_platform_admin=(institution is None and bool(user.is_platform_admin)),
+        local=False,
+    )
     jti = secrets.token_urlsafe(16)
     refresh_raw = generate_refresh_token()
     now = utc_now()
@@ -260,6 +267,12 @@ def login(
     elif req.institution_slug:
         target_inst = db.query(Institution).filter(Institution.slug == req.institution_slug.strip().lower()).first()
 
+    # Temporarily elevate DB RLS context for pre-auth enrollment lookup & cross-institution membership discovery
+    if target_inst:
+        set_tenant_context(db, target_inst.id, local=False)
+    else:
+        set_tenant_context(db, None, is_platform_admin=True, local=False)
+
     # Match global email first (case-insensitive normalization)
     user = db.query(User).filter(User.email == query_str.lower()).first()
     if not user:
@@ -327,6 +340,9 @@ def login(
         return _issue_session_tokens(db, user, m.institution, m.role, response, request, memberships)
 
     # Multiple active memberships -> require explicit selection
+    memberships_payload = _serialize_memberships(memberships)
+    user_payload = _build_user_response(db, user, None, None, memberships)
+    clear_tenant_context(db)
     select_token = create_access_token(
         {
             "sub": str(user.id),
@@ -342,8 +358,8 @@ def login(
         "requires_institution_selection": True,
         "active_institution": None,
         "active_role": None,
-        "memberships": _serialize_memberships(memberships),
-        "user": _build_user_response(db, user, None, None, memberships),
+        "memberships": memberships_payload,
+        "user": user_payload,
     }
 
 
@@ -366,6 +382,7 @@ def select_institution(
             detail=f"Institution is {institution.status.lower()} and cannot be selected.",
         )
 
+    set_tenant_context(db, institution.id, is_platform_admin=bool(user.is_platform_admin), local=False)
     memberships = _get_user_active_memberships(db, user.id)
     chosen_m = next((m for m in memberships if m.institution_id == institution.id), None)
     if not chosen_m:
@@ -409,6 +426,12 @@ def refresh_access_token(
     sess.revoked_at = utc_now()
     db.commit()
 
+    set_tenant_context(
+        db,
+        sess.institution_id,
+        is_platform_admin=(sess.institution_id is None and bool(user.is_platform_admin)),
+        local=False,
+    )
     memberships = _get_user_active_memberships(db, user.id)
     if sess.institution_id is not None:
         chosen_m = next((m for m in memberships if m.institution_id == sess.institution_id), None)
@@ -432,6 +455,7 @@ def get_me(
     if payload.get("scope") == "select_institution":
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Institution selection required")
 
+    set_tenant_context(db, None, is_platform_admin=True, local=False)
     memberships = _get_user_active_memberships(db, user.id)
     inst_id = payload.get("institution_id")
     active_inst = None
@@ -440,6 +464,7 @@ def get_me(
     if inst_id is not None:
         m = next((m for m in memberships if m.institution_id == int(inst_id)), None)
         if not m:
+            clear_tenant_context(db)
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Membership is inactive or suspended")
         active_inst = m.institution
         active_role = m.role
@@ -447,6 +472,12 @@ def get_me(
         active_inst = memberships[0].institution
         active_role = memberships[0].role
 
+    set_tenant_context(
+        db,
+        active_inst.id if active_inst else None,
+        is_platform_admin=(active_inst is None and bool(user.is_platform_admin)),
+        local=False,
+    )
     return _build_user_response(db, user, active_inst, active_role, memberships)
 
 
@@ -456,7 +487,11 @@ def list_my_memberships(
     db: Session = Depends(get_db),
 ):
     user, _ = user_and_payload
-    return _serialize_memberships(_get_user_active_memberships(db, user.id))
+    set_tenant_context(db, None, is_platform_admin=True, local=False)
+    try:
+        return _serialize_memberships(_get_user_active_memberships(db, user.id))
+    finally:
+        clear_tenant_context(db)
 
 
 @router.post("/logout")

@@ -3,7 +3,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session, joinedload
 
-from app.database import get_db
+from app.database import get_db, set_tenant_context
 from app.models.schema import (
     Institution, InstitutionStatus, InstitutionMembership,
     Class, Subject, TimetableEntry, Student, Faculty, AuditLog,
@@ -51,6 +51,7 @@ def api_get_public_institution_branding(
     ).first()
     if not inst:
         raise HTTPException(status_code=404, detail="Institution not found or inactive.")
+    set_tenant_context(db, inst.id, local=False)
     s = inst.settings
     return {
         "id": inst.id,
