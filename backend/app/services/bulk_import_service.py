@@ -1,4 +1,5 @@
 import csv
+import datetime
 import hashlib
 import io
 import json
@@ -10,11 +11,52 @@ from sqlalchemy.orm import Session
 
 from app.database import SessionLocal, set_tenant_context, clear_tenant_context, utc_now
 from app.models.schema import (
-    BulkImportJob, BulkImportStatus, Class, Student, Faculty,
-    InstitutionMembership, MembershipStatus, InstitutionInvite, InviteStatus,
-    User, AuditLog,
+    BulkImportJob, BulkImportStatus, Class, Student, Faculty, Subject,
+    TimetableEntry, InstitutionMembership, MembershipStatus, InstitutionInvite,
+    InviteStatus, User, AuditLog,
 )
 from app.services.onboarding_service import create_institution_invite
+
+DAY_NAME_MAP = {
+    "0": 0, "mon": 0, "monday": 0,
+    "1": 1, "tue": 1, "tues": 1, "tuesday": 1,
+    "2": 2, "wed": 2, "wednesday": 2,
+    "3": 3, "thu": 3, "thur": 3, "thurs": 3, "thursday": 3,
+    "4": 4, "fri": 4, "friday": 4,
+    "5": 5, "sat": 5, "saturday": 5,
+    "6": 6, "sun": 6, "sunday": 6,
+}
+
+
+def _parse_day_of_week(raw_val: str) -> Optional[int]:
+    key = (raw_val or "").strip().lower()
+    if key in DAY_NAME_MAP:
+        return DAY_NAME_MAP[key]
+    return None
+
+
+def _parse_time_hhmm(raw_val: str) -> Optional[datetime.time]:
+    s = (raw_val or "").strip()
+    if not s:
+        return None
+    for fmt in ("%H:%M", "%H:%M:%S"):
+        try:
+            return datetime.datetime.strptime(s, fmt).time()
+        except ValueError:
+            continue
+    return None
+
+
+def _parse_date_opt(raw_val: str) -> Optional[datetime.date]:
+    s = (raw_val or "").strip()
+    if not s:
+        return None
+    for fmt in ("%Y-%m-%d", "%d/%m/%Y", "%d-%m-%Y"):
+        try:
+            return datetime.datetime.strptime(s, fmt).date()
+        except ValueError:
+            continue
+    return None
 
 EMAIL_RE = re.compile(r"^[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}$")
 
@@ -58,10 +100,11 @@ def preview_bulk_import(
     file_bytes: bytes,
     filename: str,
     column_mapping: Optional[Dict[str, str]] = None,
+    max_preview_rows: Optional[int] = 100,
 ) -> Dict[str, Any]:
     itype = (import_type or "").strip().upper()
-    if itype not in ("STUDENT", "FACULTY"):
-        raise HTTPException(status_code=400, detail="import_type must be STUDENT or FACULTY.")
+    if itype not in ("STUDENT", "FACULTY", "TIMETABLE"):
+        raise HTTPException(status_code=400, detail="import_type must be STUDENT, FACULTY, or TIMETABLE.")
 
     raw_rows = _parse_table_bytes(file_bytes, filename)
     if not raw_rows:
@@ -70,6 +113,38 @@ def preview_bulk_import(
     classes = db.query(Class).filter(Class.institution_id == institution_id).all()
     class_by_code = {c.code.strip().lower(): c for c in classes}
     class_by_id = {c.id: c for c in classes}
+
+    subjects = db.query(Subject).filter(Subject.institution_id == institution_id).all()
+    subject_by_code = {s.code.strip().lower(): s for s in subjects}
+
+    faculties = db.query(Faculty).filter(Faculty.institution_id == institution_id).all()
+    faculty_by_code = {f.employee_code.strip().lower(): f for f in faculties}
+    faculty_by_abbrev = {
+        f.abbreviation.strip().lower(): f
+        for f in faculties
+        if f.abbreviation and f.abbreviation.strip()
+    }
+
+    pending_fac_codes = set()
+    if itype == "TIMETABLE":
+        for inv in (
+            db.query(InstitutionInvite)
+            .filter(
+                InstitutionInvite.institution_id == institution_id,
+                InstitutionInvite.role == "FACULTY",
+                InstitutionInvite.status == InviteStatus.PENDING.value,
+            )
+            .all()
+        ):
+            if inv.metadata_json:
+                try:
+                    m = json.loads(inv.metadata_json)
+                    if m.get("employee_code"):
+                        pending_fac_codes.add(str(m["employee_code"]).strip().lower())
+                    if m.get("abbreviation"):
+                        pending_fac_codes.add(str(m["abbreviation"]).strip().lower())
+                except Exception:
+                    pass
 
     existing_enrollments = {
         row[0].strip().lower()
@@ -101,36 +176,56 @@ def preview_bulk_import(
 
     for idx, raw in enumerate(raw_rows, start=2):
         row = _normalize_row(raw, column_mapping)
-        email = row.get("email", "").strip().lower()
-        full_name = row.get("full_name") or row.get("name") or ""
         row_errors = []
-
-        if not email or not EMAIL_RE.match(email):
-            row_errors.append("Invalid or missing email")
-        if not full_name:
-            row_errors.append("Missing full_name")
-        if email in seen_emails:
-            row_errors.append("Duplicate email in uploaded file")
-            duplicate_count += 1
-        elif email in existing_member_emails:
-            row_errors.append("Email already belongs to an active member")
-            duplicate_count += 1
-
         meta: Dict[str, Any] = {}
-        if itype == "STUDENT":
-            enroll = row.get("enrollment_no") or row.get("enrollment") or ""
-            roll_no = row.get("roll_no") or row.get("roll") or ""
+
+        if itype == "TIMETABLE":
+            raw_day = row.get("day_of_week") or row.get("day") or row.get("day_name") or ""
+            day_val = _parse_day_of_week(raw_day)
+            if day_val is None:
+                row_errors.append(f"Invalid day_of_week: {raw_day or 'missing'}")
+
+            st_str = row.get("start_time") or ""
+            et_str = row.get("end_time") or ""
+            st_time = _parse_time_hhmm(st_str)
+            et_time = _parse_time_hhmm(et_str)
+            if not st_time or not et_time:
+                row_errors.append("Invalid or missing start_time/end_time (use HH:MM)")
+            elif st_time >= et_time:
+                row_errors.append("start_time must be earlier than end_time")
+
+            sub_code = (row.get("subject_code") or row.get("subject") or "").strip()
+            sub_name = (row.get("subject_name") or "").strip()
+            resolved_sub = subject_by_code.get(sub_code.lower()) if sub_code else None
+            if not sub_code:
+                row_errors.append("Missing subject_code")
+            elif not resolved_sub and not sub_name:
+                row_errors.append(f"Unknown subject_code '{sub_code}' (create subject first or include subject_name column)")
+
+            fac_key = (
+                row.get("faculty_employee_code")
+                or row.get("faculty_code")
+                or row.get("employee_code")
+                or row.get("abbreviation")
+                or ""
+            ).strip()
+            resolved_fac = (
+                faculty_by_code.get(fac_key.lower()) or faculty_by_abbrev.get(fac_key.lower())
+                if fac_key
+                else None
+            )
+            if not fac_key:
+                row_errors.append("Missing faculty_employee_code")
+            elif not resolved_fac:
+                if fac_key.lower() in pending_fac_codes:
+                    row_errors.append(
+                        f"Faculty '{fac_key}' still has a PENDING invite — share their /invite activation link first"
+                    )
+                else:
+                    row_errors.append(f"Unknown faculty_employee_code: {fac_key}")
+
             class_code = row.get("class_code") or ""
             class_id_raw = row.get("class_id") or ""
-            semester = row.get("semester") or "I"
-            branch = row.get("branch") or "General"
-
-            if not enroll:
-                row_errors.append("Missing enrollment_no")
-            elif enroll.lower() in seen_ids or enroll.lower() in existing_enrollments:
-                row_errors.append(f"Duplicate enrollment_no: {enroll}")
-                duplicate_count += 1
-
             resolved_cls = None
             if class_id_raw and class_id_raw.isdigit():
                 resolved_cls = class_by_id.get(int(class_id_raw))
@@ -138,41 +233,116 @@ def preview_bulk_import(
                 resolved_cls = class_by_code.get(class_code.lower())
             elif len(classes) == 1:
                 resolved_cls = classes[0]
-
             if not resolved_cls:
                 row_errors.append("Invalid or missing class_code/class_id")
 
+            room = (row.get("room") or (resolved_cls.room_no if resolved_cls else "")).strip()
+            if not room:
+                row_errors.append("Missing room")
+
+            eff_from = _parse_date_opt(row.get("effective_from") or "") or (
+                resolved_cls.term_start if resolved_cls else datetime.date.today()
+            )
+            eff_until = _parse_date_opt(row.get("effective_until") or "") or (
+                resolved_cls.term_end if resolved_cls else datetime.date.today() + datetime.timedelta(days=180)
+            )
+            credits_raw = (row.get("credits") or "3").strip()
+            credits_val = int(credits_raw) if credits_raw.isdigit() else 3
+            stype_raw = (row.get("subject_type") or "THEORY").strip().upper()
+            stype_val = stype_raw if stype_raw in ("THEORY", "LAB", "LABORATORY") else "THEORY"
+            if stype_val == "LAB":
+                stype_val = "LABORATORY"
+
+            email = f"{sub_code or 'SUB'}@day{day_val if day_val is not None else '?'}-{st_str}"
+            full_name = sub_name or (resolved_sub.name if resolved_sub else sub_code)
             meta = {
-                "enrollment_no": enroll,
-                "roll_no": roll_no or enroll[-3:],
                 "class_id": resolved_cls.id if resolved_cls else None,
                 "class_code": resolved_cls.code if resolved_cls else class_code,
-                "semester": semester,
-                "branch": branch,
+                "subject_id": resolved_sub.id if resolved_sub else None,
+                "subject_code": sub_code,
+                "subject_name": full_name,
+                "credits": credits_val,
+                "subject_type": stype_val,
+                "faculty_id": resolved_fac.id if resolved_fac else None,
+                "faculty_code": fac_key,
+                "day_of_week": day_val,
+                "start_time": st_time.strftime("%H:%M") if st_time else st_str,
+                "end_time": et_time.strftime("%H:%M") if et_time else et_str,
+                "room": room,
+                "effective_from": eff_from.isoformat(),
+                "effective_until": eff_until.isoformat(),
             }
-            if enroll:
-                seen_ids.add(enroll.lower())
         else:
-            emp_code = row.get("employee_code") or row.get("emp_code") or ""
-            dept = row.get("department") or ""
-            abbrev = row.get("abbreviation") or ""
-            if not emp_code:
-                row_errors.append("Missing employee_code")
-            elif emp_code.lower() in seen_ids or emp_code.lower() in existing_emp_codes:
-                row_errors.append(f"Duplicate employee_code: {emp_code}")
-                duplicate_count += 1
-            if not dept:
-                row_errors.append("Missing department")
-            meta = {
-                "employee_code": emp_code,
-                "department": dept,
-                "abbreviation": abbrev or None,
-            }
-            if emp_code:
-                seen_ids.add(emp_code.lower())
+            email = row.get("email", "").strip().lower()
+            full_name = row.get("full_name") or row.get("name") or ""
 
-        if email:
-            seen_emails.add(email)
+            if not email or not EMAIL_RE.match(email):
+                row_errors.append("Invalid or missing email")
+            if not full_name:
+                row_errors.append("Missing full_name")
+            if email in seen_emails:
+                row_errors.append("Duplicate email in uploaded file")
+                duplicate_count += 1
+            elif email in existing_member_emails:
+                row_errors.append("Email already belongs to an active member")
+                duplicate_count += 1
+
+            if itype == "STUDENT":
+                enroll = row.get("enrollment_no") or row.get("enrollment") or ""
+                roll_no = row.get("roll_no") or row.get("roll") or ""
+                class_code = row.get("class_code") or ""
+                class_id_raw = row.get("class_id") or ""
+                semester = row.get("semester") or "I"
+                branch = row.get("branch") or "General"
+
+                if not enroll:
+                    row_errors.append("Missing enrollment_no")
+                elif enroll.lower() in seen_ids or enroll.lower() in existing_enrollments:
+                    row_errors.append(f"Duplicate enrollment_no: {enroll}")
+                    duplicate_count += 1
+
+                resolved_cls = None
+                if class_id_raw and class_id_raw.isdigit():
+                    resolved_cls = class_by_id.get(int(class_id_raw))
+                elif class_code:
+                    resolved_cls = class_by_code.get(class_code.lower())
+                elif len(classes) == 1:
+                    resolved_cls = classes[0]
+
+                if not resolved_cls:
+                    row_errors.append("Invalid or missing class_code/class_id")
+
+                meta = {
+                    "enrollment_no": enroll,
+                    "roll_no": roll_no or enroll[-3:],
+                    "class_id": resolved_cls.id if resolved_cls else None,
+                    "class_code": resolved_cls.code if resolved_cls else class_code,
+                    "semester": semester,
+                    "branch": branch,
+                }
+                if enroll:
+                    seen_ids.add(enroll.lower())
+            else:
+                emp_code = row.get("employee_code") or row.get("emp_code") or ""
+                dept = row.get("department") or ""
+                abbrev = row.get("abbreviation") or ""
+                if not emp_code:
+                    row_errors.append("Missing employee_code")
+                elif emp_code.lower() in seen_ids or emp_code.lower() in existing_emp_codes:
+                    row_errors.append(f"Duplicate employee_code: {emp_code}")
+                    duplicate_count += 1
+                if not dept:
+                    row_errors.append("Missing department")
+                meta = {
+                    "employee_code": emp_code,
+                    "department": dept,
+                    "abbreviation": abbrev or None,
+                }
+                if emp_code:
+                    seen_ids.add(emp_code.lower())
+
+            if email:
+                seen_emails.add(email)
 
         is_valid = len(row_errors) == 0
         if is_valid:
@@ -198,7 +368,7 @@ def preview_bulk_import(
         "valid_count": valid_count,
         "error_count": len(errors),
         "duplicate_count": duplicate_count,
-        "preview_rows": preview_rows[:100],
+        "preview_rows": preview_rows[:max_preview_rows] if max_preview_rows is not None else preview_rows,
         "errors": errors,
     }
 
@@ -224,34 +394,94 @@ def execute_bulk_import_job(
     job.status = BulkImportStatus.PROCESSING.value
     db.commit()
 
-    preview = preview_bulk_import(db, institution_id, import_type, file_bytes, filename, column_mapping)
+    preview = preview_bulk_import(
+        db, institution_id, import_type, file_bytes, filename, column_mapping, max_preview_rows=None
+    )
     success_count = 0
     skipped_count = 0
     row_errors = list(preview["errors"])
+    generated_invites: List[Dict[str, Any]] = []
+    itype = preview["import_type"]
 
-    for item in preview["preview_rows"] if len(preview["preview_rows"]) == preview["total_rows"] else _revalidate_all(db, institution_id, import_type, file_bytes, filename, column_mapping):
+    subject_cache: Dict[str, Subject] = {}
+    if itype == "TIMETABLE":
+        for s in db.query(Subject).filter(Subject.institution_id == institution_id).all():
+            subject_cache[s.code.strip().lower()] = s
+
+    for item in preview["preview_rows"]:
         if not item["valid"]:
             skipped_count += 1
             continue
-        try:
-            create_institution_invite(
-                db=db,
+        if itype == "TIMETABLE":
+            m = item["metadata"]
+            sub_code = (m.get("subject_code") or "").strip()
+            sub = subject_cache.get(sub_code.lower())
+            if not sub:
+                sub = Subject(
+                    institution_id=institution_id,
+                    code=sub_code,
+                    name=m.get("subject_name") or sub_code,
+                    credits=int(m.get("credits") or 3),
+                    subject_type=m.get("subject_type") or "THEORY",
+                )
+                db.add(sub)
+                db.flush()
+                subject_cache[sub_code.lower()] = sub
+
+            st_t = _parse_time_hhmm(m["start_time"])
+            et_t = _parse_time_hhmm(m["end_time"])
+            existing_slot = db.query(TimetableEntry).filter(
+                TimetableEntry.institution_id == institution_id,
+                TimetableEntry.class_id == m["class_id"],
+                TimetableEntry.subject_id == sub.id,
+                TimetableEntry.day_of_week == int(m["day_of_week"]),
+                TimetableEntry.start_time == st_t,
+            ).first()
+            if existing_slot:
+                skipped_count += 1
+                continue
+
+            db.add(TimetableEntry(
                 institution_id=institution_id,
-                email=item["email"],
-                role=import_type,
-                invited_by_user_id=uploaded_by_user_id,
-                full_name=item["full_name"],
-                metadata=item["metadata"],
-                bypass_rate_limit=True,
-            )
+                class_id=m["class_id"],
+                subject_id=sub.id,
+                faculty_id=m["faculty_id"],
+                day_of_week=int(m["day_of_week"]),
+                start_time=st_t,
+                end_time=et_t,
+                room=m["room"],
+                effective_from=datetime.date.fromisoformat(m["effective_from"]),
+                effective_until=datetime.date.fromisoformat(m["effective_until"]),
+            ))
+            db.flush()
             success_count += 1
-        except HTTPException as exc:
-            skipped_count += 1
-            row_errors.append({
-                "row_number": item["row_number"],
-                "email": item["email"],
-                "errors": [exc.detail],
-            })
+        else:
+            try:
+                inv = create_institution_invite(
+                    db=db,
+                    institution_id=institution_id,
+                    email=item["email"],
+                    role=itype,
+                    invited_by_user_id=uploaded_by_user_id,
+                    full_name=item["full_name"],
+                    metadata=item["metadata"],
+                    bypass_rate_limit=True,
+                )
+                generated_invites.append({
+                    "email": inv["email"],
+                    "full_name": inv.get("full_name"),
+                    "role": inv["role"],
+                    "invite_token": inv["invite_token"],
+                    "expires_at": inv["expires_at"],
+                })
+                success_count += 1
+            except HTTPException as exc:
+                skipped_count += 1
+                row_errors.append({
+                    "row_number": item["row_number"],
+                    "email": item["email"],
+                    "errors": [exc.detail],
+                })
 
     job.status = BulkImportStatus.COMPLETED.value
     job.total_rows = preview["total_rows"]
@@ -261,67 +491,19 @@ def execute_bulk_import_job(
     job.errors_json = json.dumps(row_errors)
     job.completed_at = utc_now()
 
+    action_word = "imported" if itype == "TIMETABLE" else "invited"
     db.add(AuditLog(
         institution_id=institution_id,
         user_id=uploaded_by_user_id,
         action="BULK_IMPORT_COMPLETED",
         entity="BulkImportJob",
         entity_id=str(job.id),
-        details=f"{import_type} bulk import ({filename}): {success_count} invited, {skipped_count} skipped/errors",
+        details=f"{itype} bulk import ({filename}): {success_count} {action_word}, {skipped_count} skipped/errors",
     ))
     db.commit()
     db.refresh(job)
+    job._generated_invites = generated_invites
     return job
-
-
-def _revalidate_all(db, institution_id, import_type, file_bytes, filename, column_mapping):
-    # Re-run preview without truncating preview_rows when >100 rows
-    raw_rows = _parse_table_bytes(file_bytes, filename)
-    preview = preview_bulk_import(db, institution_id, import_type, file_bytes, filename, column_mapping)
-    if len(raw_rows) <= 100:
-        return preview["preview_rows"]
-    # Process remaining rows beyond 100 cleanly
-    error_by_row = {e["row_number"]: e["errors"] for e in preview["errors"]}
-    classes = db.query(Class).filter(Class.institution_id == institution_id).all()
-    class_by_code = {c.code.strip().lower(): c for c in classes}
-    class_by_id = {c.id: c for c in classes}
-    all_items = []
-    for idx, raw in enumerate(raw_rows, start=2):
-        row = _normalize_row(raw, column_mapping)
-        email = row.get("email", "").strip().lower()
-        full_name = row.get("full_name") or row.get("name") or ""
-        errs = error_by_row.get(idx, [])
-        if import_type == "STUDENT":
-            enroll = row.get("enrollment_no") or row.get("enrollment") or ""
-            class_code = row.get("class_code") or ""
-            class_id_raw = row.get("class_id") or ""
-            resolved_cls = class_by_id.get(int(class_id_raw)) if class_id_raw.isdigit() else class_by_code.get(class_code.lower())
-            if not resolved_cls and len(classes) == 1:
-                resolved_cls = classes[0]
-            meta = {
-                "enrollment_no": enroll,
-                "roll_no": row.get("roll_no") or enroll[-3:],
-                "class_id": resolved_cls.id if resolved_cls else None,
-                "class_code": resolved_cls.code if resolved_cls else class_code,
-                "semester": row.get("semester") or "I",
-                "branch": row.get("branch") or "General",
-            }
-        else:
-            meta = {
-                "employee_code": row.get("employee_code") or row.get("emp_code") or "",
-                "department": row.get("department") or "",
-                "abbreviation": row.get("abbreviation") or None,
-            }
-        all_items.append({
-            "row_number": idx,
-            "email": email,
-            "full_name": full_name,
-            "role": import_type,
-            "metadata": meta,
-            "valid": len(errs) == 0,
-            "errors": errs,
-        })
-    return all_items
 
 
 def run_bulk_import_background(

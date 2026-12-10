@@ -1,3 +1,4 @@
+import datetime
 import json
 from typing import Optional
 from fastapi import (
@@ -6,6 +7,7 @@ from fastapi import (
 from sqlalchemy.orm import Session, joinedload
 
 from app.database import get_db, utc_now
+from app.auth.security import generate_invite_token, hash_token
 from app.auth.deps import get_active_institution, require_institution_admin
 from app.models.schema import (
     Institution, InstitutionMembership, MembershipRole, MembershipStatus,
@@ -113,6 +115,90 @@ def api_revoke_invite(
     ))
     db.commit()
     return {"invite_id": inv.id, "status": inv.status}
+
+
+@router.post("/invites/{invite_id}/reissue")
+def api_reissue_invite(
+    invite_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    institution: Institution = Depends(get_active_institution),
+    membership: InstitutionMembership = Depends(require_institution_admin),
+):
+    inv = db.query(InstitutionInvite).filter(
+        InstitutionInvite.id == invite_id,
+        InstitutionInvite.institution_id == institution.id,
+    ).first()
+    if not inv:
+        raise HTTPException(status_code=404, detail="Invitation not found.")
+    if inv.status in (InviteStatus.ACCEPTED.value, InviteStatus.REVOKED.value):
+        raise HTTPException(status_code=400, detail=f"Cannot reissue invitation in {inv.status} state.")
+
+    raw_token = generate_invite_token()
+    inv.token_hash = hash_token(raw_token)
+    inv.status = InviteStatus.PENDING.value
+    inv.expires_at = utc_now() + datetime.timedelta(hours=72)
+
+    db.add(AuditLog(
+        institution_id=institution.id,
+        user_id=membership.user_id,
+        action="INVITATION_REISSUED",
+        entity="InstitutionInvite",
+        entity_id=str(inv.id),
+        details=f"Reissued activation link for {inv.email}",
+        ip_address=request.client.host if request.client else None,
+    ))
+    db.commit()
+    return {
+        "invite_id": inv.id,
+        "email": inv.email,
+        "full_name": inv.full_name,
+        "role": inv.role,
+        "invite_token": raw_token,
+        "expires_at": inv.expires_at.isoformat(),
+    }
+
+
+@router.post("/invites/reissue-pending")
+def api_reissue_all_pending_invites(
+    request: Request,
+    db: Session = Depends(get_db),
+    institution: Institution = Depends(get_active_institution),
+    membership: InstitutionMembership = Depends(require_institution_admin),
+):
+    pending_rows = db.query(InstitutionInvite).filter(
+        InstitutionInvite.institution_id == institution.id,
+        InstitutionInvite.status == InviteStatus.PENDING.value,
+    ).order_by(InstitutionInvite.id.asc()).all()
+
+    issued = []
+    new_exp = utc_now() + datetime.timedelta(hours=72)
+    for inv in pending_rows:
+        raw_token = generate_invite_token()
+        inv.token_hash = hash_token(raw_token)
+        inv.expires_at = new_exp
+        issued.append({
+            "invite_id": inv.id,
+            "email": inv.email,
+            "full_name": inv.full_name,
+            "role": inv.role,
+            "invite_token": raw_token,
+            "expires_at": new_exp.isoformat(),
+        })
+
+    if issued:
+        db.add(AuditLog(
+            institution_id=institution.id,
+            user_id=membership.user_id,
+            action="BULK_INVITATIONS_REISSUED",
+            entity="InstitutionInvite",
+            entity_id=str(institution.id),
+            details=f"Reissued {len(issued)} pending onboarding links",
+            ip_address=request.client.host if request.client else None,
+        ))
+        db.commit()
+
+    return {"count": len(issued), "invites": issued}
 
 
 @router.get("/invites/verify")
@@ -434,6 +520,7 @@ async def api_bulk_commit(
         "skipped_count": completed.skipped_count,
         "error_count": completed.error_count,
         "errors": json.loads(completed.errors_json or "[]"),
+        "generated_invites": getattr(completed, "_generated_invites", []),
     }
 
 

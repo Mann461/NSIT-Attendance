@@ -334,6 +334,8 @@ def test_bulk_csv_and_excel_onboarding_idempotency():
     assert comm["success_count"] == 2
     assert comm["skipped_count"] == 2
     assert comm["idempotent_replay"] is False
+    assert len(comm["generated_invites"]) == 2
+    assert all(inv.get("invite_token") for inv in comm["generated_invites"])
 
     # Re-uploading identical file triggers idempotent replay
     r_replay = client.post(
@@ -363,8 +365,36 @@ def test_bulk_csv_and_excel_onboarding_idempotency():
     )
     assert r_xlsx.status_code == 200, r_xlsx.text
     assert r_xlsx.json()["success_count"] == 1
+    fac_tok = r_xlsx.json()["generated_invites"][0]["invite_token"]
+
+    # Reissue pending invites returns fresh tokens for the 2 pending student invites + 1 pending faculty invite
+    r_reissue_all = client.post("/api/v1/onboarding/invites/reissue-pending", headers=adm_hdr)
+    assert r_reissue_all.status_code == 200
+    assert r_reissue_all.json()["count"] == 3
+    new_fac_tok = next(i["invite_token"] for i in r_reissue_all.json()["invites"] if i["email"] == f"fac1_{sfx}@bulkuniv.edu")
+    assert new_fac_tok != fac_tok
+
+    # Faculty accepts invite -> profile created -> TIMETABLE bulk import works
+    r_acc_fac = client.post("/api/v1/onboarding/invites/accept", json={
+        "token": new_fac_tok,
+        "password": "FacultyBulkPass#123",
+    })
+    assert r_acc_fac.status_code == 200, r_acc_fac.text
+
+    tt_csv = (
+        "day_of_week,start_time,end_time,subject_code,subject_name,credits,subject_type,faculty_employee_code,class_code,room\n"
+        f"Monday,09:30,10:25,CS-{sfx},Intro CS,3,THEORY,EMP-{sfx}-1,IT-101,109\n"
+    ).encode("utf-8")
+    r_tt = client.post(
+        "/api/v1/onboarding/bulk/commit",
+        data={"import_type": "TIMETABLE"},
+        files={"file": ("timetable.csv", tt_csv, "text/csv")},
+        headers=adm_hdr,
+    )
+    assert r_tt.status_code == 200, r_tt.text
+    assert r_tt.json()["success_count"] == 1
 
     # Import history list
     r_jobs = client.get("/api/v1/onboarding/bulk/jobs", headers=adm_hdr)
     assert r_jobs.status_code == 200
-    assert len(r_jobs.json()) == 2
+    assert len(r_jobs.json()) == 3

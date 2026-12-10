@@ -57,6 +57,7 @@ export default function InstitutionAdminPage() {
   const [bulkFile, setBulkFile] = useState<File | null>(null);
   const [bulkPreview, setBulkPreview] = useState<any>(null);
   const [bulkLoading, setBulkLoading] = useState(false);
+  const [generatedInvites, setGeneratedInvites] = useState<any[]>([]);
 
   const [clsName, setClsName] = useState("");
   const [clsCode, setClsCode] = useState("");
@@ -274,6 +275,69 @@ export default function InstitutionAdminPage() {
     }
   };
 
+  const buildInviteLink = (token: string) =>
+    typeof window !== "undefined"
+      ? `${window.location.origin}/invite?token=${encodeURIComponent(token)}`
+      : `/invite?token=${encodeURIComponent(token)}`;
+
+  const downloadInvitesCsv = (rows: any[], prefix = "activation_links") => {
+    if (!rows || rows.length === 0) return;
+    const esc = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+    const lines = [
+      ["Full Name", "Email", "Role", "Activation Link", "Expires At"].map(esc).join(","),
+      ...rows.map((r) =>
+        [r.full_name || "", r.email, r.role, buildInviteLink(r.invite_token), r.expires_at]
+          .map(esc)
+          .join(",")
+      ),
+    ];
+    const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${prefix}_${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleReissueInvite = async (inviteId: number) => {
+    setError("");
+    const res = await fetchWithAuth(`/api/v1/onboarding/invites/${inviteId}/reissue`, {
+      method: "POST",
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      setError(formatApiError(data?.detail, "Unable to reissue activation link."));
+      return;
+    }
+    setLastInviteToken(data.invite_token || null);
+    setMsg(`Fresh activation link generated for ${data.email}. Copy it from the green banner above.`);
+    await loadAll();
+  };
+
+  const handleReissueAllPending = async () => {
+    setError("");
+    const res = await fetchWithAuth("/api/v1/onboarding/invites/reissue-pending", {
+      method: "POST",
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      setError(formatApiError(data?.detail, "Unable to reissue pending links."));
+      return;
+    }
+    const list = Array.isArray(data?.invites) ? data.invites : [];
+    if (list.length === 0) {
+      setMsg("No pending invitations found to reissue.");
+      return;
+    }
+    setGeneratedInvites(list);
+    downloadInvitesCsv(list, "pending_activation_links");
+    setMsg(`Reissued ${list.length} pending activation links and downloaded CSV.`);
+    await loadAll();
+  };
+
   const handleBulkPreview = async () => {
     if (!bulkFile) return;
     setBulkLoading(true);
@@ -319,6 +383,9 @@ export default function InstitutionAdminPage() {
       setMsg(
         `Bulk import completed: ${data.success_count ?? 0} created, ${data.skipped_count ?? 0} skipped, ${data.error_count ?? 0} errors.`
       );
+      if (Array.isArray(data.generated_invites) && data.generated_invites.length > 0) {
+        setGeneratedInvites(data.generated_invites);
+      }
       setBulkPreview(null);
       await loadAll();
     } finally {
@@ -802,8 +869,20 @@ export default function InstitutionAdminPage() {
             </div>
 
             <div className="rounded-xl bg-white border border-stone-200 overflow-x-auto">
-              <div className="px-4 py-3 border-b border-stone-200 bg-stone-50/70 font-semibold text-xs uppercase tracking-wider text-stone-600">
-                Invitations ({invites.length})
+              <div className="px-4 py-3 border-b border-stone-200 bg-stone-50/70 flex flex-wrap items-center justify-between gap-2">
+                <span className="font-semibold text-xs uppercase tracking-wider text-stone-600">
+                  Invitations ({invites.length}) — Users choose their own password via their activation link
+                </span>
+                {invites.some((inv) => inv.status === "PENDING") && (
+                  <button
+                    type="button"
+                    onClick={handleReissueAllPending}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded border border-blue-200 bg-blue-50 hover:bg-blue-100 text-blue-900 text-xs font-medium"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    Reissue &amp; Export Pending Links (.csv)
+                  </button>
+                )}
               </div>
               <table className="w-full text-xs text-left">
                 <thead className="bg-stone-50 border-b border-stone-200 uppercase text-[11px] text-stone-500">
@@ -822,7 +901,16 @@ export default function InstitutionAdminPage() {
                       <td className="px-4 py-2.5 font-mono">{inv.role}</td>
                       <td className="px-4 py-2.5 font-mono">{inv.status}</td>
                       <td className="px-4 py-2.5 font-mono text-stone-500">{inv.expires_at}</td>
-                      <td className="px-4 py-2.5 text-right">
+                      <td className="px-4 py-2.5 text-right space-x-1.5 whitespace-nowrap">
+                        {(inv.status === "PENDING" || inv.status === "EXPIRED") && (
+                          <button
+                            type="button"
+                            onClick={() => handleReissueInvite(inv.id)}
+                            className="px-2.5 py-1 rounded border border-blue-200 bg-blue-50 hover:bg-blue-100 text-blue-900"
+                          >
+                            Reissue Link
+                          </button>
+                        )}
                         {inv.status === "PENDING" && (
                           <button
                             type="button"
@@ -906,6 +994,71 @@ export default function InstitutionAdminPage() {
                       {JSON.stringify(bulkPreview.errors.slice(0, 5), null, 2)}
                     </pre>
                   )}
+                </div>
+              )}
+
+              {generatedInvites.length > 0 && (
+                <div className="p-4 rounded-lg bg-emerald-50 border border-emerald-200 space-y-3 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <p className="font-semibold text-emerald-950">
+                        Generated Activation Links ({generatedInvites.length})
+                      </p>
+                      <p className="text-emerald-800">
+                        SmartAttend has no shared default passwords—share each link so students/faculty set their own password.
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const txt = generatedInvites
+                            .map((g) => `${g.full_name || g.email} (${g.role}) - ${g.email}: ${buildInviteLink(g.invite_token)}`)
+                            .join("\n");
+                          navigator.clipboard.writeText(txt);
+                          setMsg(`Copied ${generatedInvites.length} activation links to clipboard.`);
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-emerald-700 bg-white hover:bg-emerald-100 text-emerald-900 font-medium"
+                      >
+                        <Copy className="w-3.5 h-3.5" />
+                        Copy All Links
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => downloadInvitesCsv(generatedInvites, "bulk_activation_links")}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-emerald-700 hover:bg-emerald-800 text-white font-medium"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        Download All Links (.csv)
+                      </button>
+                    </div>
+                  </div>
+                  <div className="max-h-52 overflow-y-auto bg-white border border-emerald-200 rounded divide-y divide-stone-100">
+                    {generatedInvites.map((g, i) => {
+                      const url = buildInviteLink(g.invite_token);
+                      return (
+                        <div key={`${g.email}-${i}`} className="px-3 py-2 flex items-center justify-between gap-3">
+                          <div className="min-w-0">
+                            <p className="font-medium text-stone-900 truncate">
+                              {g.full_name || g.email} <span className="font-mono text-stone-500">({g.role})</span>
+                            </p>
+                            <p className="font-mono text-[11px] text-blue-900 truncate">{url}</p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              navigator.clipboard.writeText(url);
+                              setMsg(`Copied invite link for ${g.email}.`);
+                            }}
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded border border-stone-300 bg-white hover:bg-stone-50 text-stone-700 shrink-0"
+                          >
+                            <Copy className="w-3 h-3" />
+                            Copy
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
                 </div>
               )}
             </div>
