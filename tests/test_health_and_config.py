@@ -139,3 +139,22 @@ def test_bootstrap_platform_admin_env_only_and_idempotent(monkeypatch):
         assert created.is_platform_admin is True
     finally:
         db.close()
+
+
+def test_pg_after_begin_listener_applies_tenant_context_for_postgres():
+    from types import SimpleNamespace
+    from app.database import apply_pg_tenant_context_on_begin
+
+    executed = []
+
+    class FakePGConn:
+        dialect = SimpleNamespace(name="postgresql")
+
+        def execute(self, stmt, params=None):
+            executed.append((str(stmt), params))
+
+    fake_session = SimpleNamespace(info={"institution_id": 7, "is_platform_admin": True})
+    apply_pg_tenant_context_on_begin(fake_session, None, FakePGConn())
+    assert len(executed) == 2
+    assert executed[0][1] == {"iid": "7"}
+    assert executed[1][1] == {"pa": "true"}

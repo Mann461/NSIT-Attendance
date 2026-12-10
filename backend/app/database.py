@@ -123,6 +123,32 @@ def clear_tenant_context(db: Session) -> None:
 
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
+
+@event.listens_for(Session, "after_begin")
+def apply_pg_tenant_context_on_begin(session, transaction, connection):
+    """
+    Re-apply transaction-local PostgreSQL RLS GUCs on every transaction start.
+    This preserves tenant/platform context even when an endpoint performs
+    multiple commits in one request (where commit returns the pooled connection
+    and checkin resets session-level GUCs).
+    """
+    if connection.dialect.name != "postgresql":
+        return
+    inst_id = session.info.get("institution_id")
+    is_pa = bool(session.info.get("is_platform_admin", False))
+    if inst_id is not None or is_pa:
+        inst_val = str(int(inst_id)) if inst_id is not None else ""
+        pa_val = "true" if is_pa else "false"
+        connection.execute(
+            text("SELECT set_config('app.current_institution_id', :iid, true)"),
+            {"iid": inst_val},
+        )
+        connection.execute(
+            text("SELECT set_config('app.is_platform_admin', :pa, true)"),
+            {"pa": pa_val},
+        )
+
+
 Base = declarative_base()
 
 
