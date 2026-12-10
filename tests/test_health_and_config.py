@@ -116,3 +116,26 @@ def test_pg_checkin_listener_commits_transaction():
     if not getattr(conn, "autocommit", False):
         conn.commit()
     assert ("commit",) in events
+
+
+def test_bootstrap_platform_admin_env_only_and_idempotent(monkeypatch):
+    from app.database import SessionLocal
+    from app.models.schema import User
+    from app.services.seed_service import bootstrap_platform_admin
+
+    db = SessionLocal()
+    try:
+        monkeypatch.delenv("BOOTSTRAP_ADMIN_EMAIL", raising=False)
+        monkeypatch.delenv("BOOTSTRAP_ADMIN_PASSWORD", raising=False)
+        assert bootstrap_platform_admin(db) is False
+
+        monkeypatch.setenv("BOOTSTRAP_ADMIN_EMAIL", "Bootstrap.Owner@example.edu")
+        monkeypatch.setenv("BOOTSTRAP_ADMIN_PASSWORD", "StrongBootPass#2026")
+        assert bootstrap_platform_admin(db) is True
+        assert bootstrap_platform_admin(db) is True
+
+        created = db.query(User).filter(User.email == "bootstrap.owner@example.edu").first()
+        assert created is not None
+        assert created.is_platform_admin is True
+    finally:
+        db.close()

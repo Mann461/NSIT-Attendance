@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from app.config import settings
 from app.database import engine, SessionLocal, get_db, set_tenant_context, clear_tenant_context
 from app.api.v1.router import api_router
-from app.services.seed_service import seed_database
+from app.services.seed_service import seed_database, bootstrap_platform_admin
 from app.services.redis_service import redis_coordinator
 from app.services.rate_limiter import (
     attendance_rate_limiter, auth_rate_limiter, invite_rate_limiter,
@@ -34,6 +34,16 @@ async def lifespan(app: FastAPI):
         invite_rate_limiter.attach_redis(sync_redis)
         await redis_coordinator.start_pubsub_listener(ws_manager)
         print(">> Redis rate limiting and WebSocket pub/sub active.", flush=True)
+
+    # Optional explicit environment-driven Platform Admin bootstrap (never hardcoded)
+    if os.getenv("BOOTSTRAP_ADMIN_EMAIL") and os.getenv("BOOTSTRAP_ADMIN_PASSWORD"):
+        bs_db = SessionLocal()
+        try:
+            bootstrap_platform_admin(bs_db)
+        except Exception as bs_err:
+            print(f">> Startup warning during admin bootstrap: {bs_err}", flush=True)
+        finally:
+            bs_db.close()
 
     # Only seed demo data in development when explicitly enabled (never run create_all or destructive purges in production)
     if settings.ENVIRONMENT != "production" and os.getenv("ENABLE_DEMO_SEED", "false").lower() == "true":

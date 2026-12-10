@@ -111,10 +111,18 @@ export default function TenantNavbar({ user, sectionTitle }: TenantNavbarProps) 
         </div>
 
         <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+          {user?.active_institution && (
+            <Link
+              href={resolveHomeRoute(user)}
+              className="inline-flex items-center px-2.5 py-1.5 rounded-md border border-stone-200 bg-white hover:bg-stone-50 text-stone-700 text-xs font-medium transition"
+            >
+              Workspace
+            </Link>
+          )}
           {user?.is_platform_admin && (
             <Link
               href="/platform"
-              className="hidden sm:inline-flex items-center px-2.5 py-1.5 rounded-md border border-stone-200 bg-stone-50 hover:bg-stone-100 text-stone-700 text-xs font-medium transition"
+              className="inline-flex items-center px-2.5 py-1.5 rounded-md border border-blue-200 bg-blue-50 hover:bg-blue-100 text-blue-900 text-xs font-medium transition"
             >
               Platform Governance
             </Link>

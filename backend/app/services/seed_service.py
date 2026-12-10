@@ -1,7 +1,7 @@
 import datetime
 import os
 from sqlalchemy.orm import Session
-from app.database import Base, engine
+from app.database import Base, engine, set_tenant_context, clear_tenant_context
 from app.models.schema import (
     Institution, InstitutionSettings, InstitutionStatus, InstitutionType,
     InstitutionMembership, MembershipRole, MembershipStatus,
@@ -318,3 +318,47 @@ def seed_database(db: Session):
 
     db.commit()
     print("Database seeding (NSIT-IFSCS multi-tenant structure) completed successfully!")
+
+
+def bootstrap_platform_admin(db: Session) -> bool:
+    """
+    Creates or promotes an initial Platform Admin (and optional NSIT Institution Admin
+    membership) strictly from explicit BOOTSTRAP_ADMIN_EMAIL / BOOTSTRAP_ADMIN_PASSWORD
+    environment variables. Never embeds default credentials in code or logs.
+    """
+    raw_email = os.getenv("BOOTSTRAP_ADMIN_EMAIL", "").strip().lower()
+    raw_password = os.getenv("BOOTSTRAP_ADMIN_PASSWORD", "")
+    if not raw_email or len(raw_password) < 8:
+        return False
+
+    set_tenant_context(db, None, is_platform_admin=True, local=False)
+    try:
+        user = db.query(User).filter(User.email == raw_email).first()
+        if not user:
+            user = User(
+                email=raw_email,
+                password_hash=hash_password(raw_password),
+                full_name=os.getenv("BOOTSTRAP_ADMIN_NAME", "Platform Administrator").strip() or "Platform Administrator",
+                role=UserRole.ADMIN.value,
+                is_platform_admin=True,
+                email_verified=True,
+                is_active=True,
+            )
+            db.add(user)
+            db.commit()
+            db.refresh(user)
+        else:
+            user.is_platform_admin = True
+            user.is_active = True
+            user.email_verified = True
+            db.commit()
+
+        if os.getenv("BOOTSTRAP_ADMIN_JOIN_NSIT", "true").strip().lower() == "true":
+            nsit = db.query(Institution).filter(Institution.slug == "nsit-ifscs").first()
+            if nsit:
+                _ensure_membership(db, user.id, nsit.id, MembershipRole.INSTITUTION_ADMIN.value)
+
+        print(">> Bootstrapped platform administrator account from environment.", flush=True)
+        return True
+    finally:
+        clear_tenant_context(db)
