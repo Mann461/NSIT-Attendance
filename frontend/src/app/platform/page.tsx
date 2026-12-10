@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { CheckCircle2, Loader2, RefreshCw, XCircle } from "lucide-react";
+import { CheckCircle2, Loader2, RefreshCw, Search, Trash2, XCircle } from "lucide-react";
 import TenantNavbar from "@/components/TenantNavbar";
 import { AuthUser, fetchWithAuth, formatApiError, getStoredUser } from "@/config";
 
@@ -11,12 +11,14 @@ export default function PlatformAdminPage() {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [tab, setTab] = useState<"institutions" | "users" | "audit">("institutions");
   const [statusFilter, setStatusFilter] = useState<string>("");
+  const [searchQuery, setSearchQuery] = useState<string>("");
 
   const [overview, setOverview] = useState<any>(null);
   const [institutions, setInstitutions] = useState<any[]>([]);
   const [users, setUsers] = useState<any[]>([]);
   const [auditLogs, setAuditLogs] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [busyInstId, setBusyInstId] = useState<number | null>(null);
   const [actionMsg, setActionMsg] = useState("");
   const [errorMsg, setErrorMsg] = useState("");
 
@@ -47,9 +49,18 @@ export default function PlatformAdminPage() {
       ]);
 
       if (ovRes.ok) setOverview(await ovRes.json());
-      if (instRes.ok) setInstitutions((await instRes.json()).items || []);
-      if (usrRes.ok) setUsers((await usrRes.json()).items || []);
-      if (audRes.ok) setAuditLogs(await audRes.json());
+      if (instRes.ok) {
+        const instPayload = await instRes.json();
+        setInstitutions(Array.isArray(instPayload?.items) ? instPayload.items : []);
+      }
+      if (usrRes.ok) {
+        const usrPayload = await usrRes.json();
+        setUsers(Array.isArray(usrPayload?.items) ? usrPayload.items : []);
+      }
+      if (audRes.ok) {
+        const audPayload = await audRes.json();
+        setAuditLogs(Array.isArray(audPayload) ? audPayload : []);
+      }
     } catch {
       setErrorMsg("Unable to load platform administration console.");
     } finally {
@@ -62,38 +73,87 @@ export default function PlatformAdminPage() {
     loadData("");
   }, []);
 
-  const updateInstitutionStatus = async (instId: number, status: "ACTIVE" | "SUSPENDED") => {
-    setActionMsg("");
-    setErrorMsg("");
-    const res = await fetchWithAuth(`/api/v1/platform/institutions/${instId}/status`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        status,
-        reason: status === "ACTIVE" ? "Approved by Platform Admin" : "Suspended by Platform Admin",
-      }),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      setErrorMsg(formatApiError(data?.detail, "Failed to update institution status."));
+  const updateInstitutionStatus = async (instId: number, status: "ACTIVE" | "SUSPENDED", instName?: string) => {
+    if (
+      status === "SUSPENDED" &&
+      typeof window !== "undefined" &&
+      !window.confirm(`Suspend connection for ${instName || "this institution"}? Its users will not be able to sign in until reactivated.`)
+    ) {
       return;
     }
-    setActionMsg(data.message || `Institution updated to ${status}`);
-    await loadData(statusFilter);
+    setBusyInstId(instId);
+    setActionMsg("");
+    setErrorMsg("");
+    try {
+      const res = await fetchWithAuth(`/api/v1/platform/institutions/${instId}/status`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          status,
+          reason: status === "ACTIVE" ? "Approved by Platform Dev Admin" : "Connection suspended by Platform Dev Admin",
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setErrorMsg(formatApiError(data?.detail, "Failed to update institution status."));
+        return;
+      }
+      setActionMsg(data.message || `Institution updated to ${status}`);
+      await loadData(statusFilter);
+    } finally {
+      setBusyInstId(null);
+    }
   };
+
+  const deleteInstitution = async (instId: number, instName: string) => {
+    if (
+      typeof window !== "undefined" &&
+      !window.confirm(`Permanently remove "${instName}" and all its associated records? This cannot be undone.`)
+    ) {
+      return;
+    }
+    setBusyInstId(instId);
+    setActionMsg("");
+    setErrorMsg("");
+    try {
+      const res = await fetchWithAuth(`/api/v1/platform/institutions/${instId}`, {
+        method: "DELETE",
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setErrorMsg(formatApiError(data?.detail, "Failed to remove institution."));
+        return;
+      }
+      setActionMsg(data.message || `Removed ${instName}.`);
+      await loadData(statusFilter);
+    } finally {
+      setBusyInstId(null);
+    }
+  };
+
+  const filteredInstitutions = institutions.filter((inst) => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      (inst.name || "").toLowerCase().includes(q) ||
+      (inst.slug || "").toLowerCase().includes(q) ||
+      (inst.official_email || "").toLowerCase().includes(q) ||
+      (inst.contact_person || "").toLowerCase().includes(q)
+    );
+  });
 
   return (
     <div className="min-h-screen bg-[#F7F7F5] text-stone-900">
-      <TenantNavbar user={user} sectionTitle="Platform Governance" />
+      <TenantNavbar user={user} sectionTitle="Dev & Platform Admin" />
 
       <main className="max-w-7xl mx-auto px-4 sm:px-6 py-8 space-y-6">
         <div className="flex flex-wrap items-end justify-between gap-4 border-b border-stone-200 pb-5">
           <div>
             <p className="text-xs font-medium uppercase tracking-wider text-stone-500">
-              Multi-Tenant Registry
+              Multi-Institution Governance &amp; Connection Control
             </p>
             <h1 className="font-serif text-2xl sm:text-3xl font-medium text-stone-950 mt-0.5">
-              Platform Administration
+              College Approvals &amp; Platform Panel
             </h1>
           </div>
           <button
@@ -186,28 +246,64 @@ export default function PlatformAdminPage() {
           </div>
         ) : tab === "institutions" ? (
           <div className="space-y-4">
-            <div className="flex items-center gap-2">
-              {["", "PENDING", "ACTIVE", "SUSPENDED"].map((st) => (
+            {overview?.pending_approvals > 0 && statusFilter !== "PENDING" && (
+              <div className="p-3.5 rounded-lg bg-amber-50 border border-amber-200 flex flex-wrap items-center justify-between gap-3">
+                <p className="text-xs font-medium text-amber-950">
+                  {overview.pending_approvals} college registration{overview.pending_approvals === 1 ? "" : "s"} awaiting approval before users can connect.
+                </p>
                 <button
-                  key={st || "ALL"}
                   type="button"
                   onClick={() => {
-                    setStatusFilter(st);
-                    loadData(st);
+                    setStatusFilter("PENDING");
+                    loadData("PENDING");
                   }}
-                  className={`px-3 py-1.5 rounded-md text-xs font-medium border transition ${
-                    statusFilter === st
-                      ? "bg-stone-900 border-stone-900 text-white"
-                      : "bg-white border-stone-300 text-stone-600 hover:bg-stone-50"
-                  }`}
+                  className="px-3 py-1 rounded-md bg-amber-700 hover:bg-amber-800 text-white text-xs font-medium"
                 >
-                  {st || "All"}
+                  Review Pending ({overview.pending_approvals})
                 </button>
-              ))}
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2">
+                {["", "PENDING", "ACTIVE", "SUSPENDED"].map((st) => (
+                  <button
+                    key={st || "ALL"}
+                    type="button"
+                    onClick={() => {
+                      setStatusFilter(st);
+                      loadData(st);
+                    }}
+                    className={`px-3 py-1.5 rounded-md text-xs font-medium border transition ${
+                      statusFilter === st
+                        ? "bg-stone-900 border-stone-900 text-white"
+                        : "bg-white border-stone-300 text-stone-600 hover:bg-stone-50"
+                    }`}
+                  >
+                    {st || "All Colleges"}
+                  </button>
+                ))}
+              </div>
+
+              <div className="relative w-full sm:w-72">
+                <Search className="w-3.5 h-3.5 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Search college, slug, or email..."
+                  className="w-full pl-8 pr-3 py-1.5 rounded-md border border-stone-300 bg-white text-xs text-stone-900 focus:outline-none focus:ring-2 focus:ring-blue-900/20"
+                />
+              </div>
             </div>
 
             <div className="divide-y divide-stone-200 bg-white border border-stone-200 rounded-xl overflow-hidden">
-              {institutions.map((inst) => (
+              {filteredInstitutions.length === 0 ? (
+                <p className="p-8 text-center text-xs text-stone-500">
+                  No institutions match the current filter.
+                </p>
+              ) : (
+                filteredInstitutions.map((inst) => (
                 <div
                   key={inst.id}
                   className="p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
@@ -238,30 +334,45 @@ export default function PlatformAdminPage() {
                     </p>
                   </div>
 
-                  <div className="flex items-center gap-2 shrink-0">
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
                     {inst.status !== "ACTIVE" && (
                       <button
                         type="button"
-                        onClick={() => updateInstitutionStatus(inst.id, "ACTIVE")}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-medium transition"
+                        disabled={busyInstId === inst.id}
+                        onClick={() => updateInstitutionStatus(inst.id, "ACTIVE", inst.name)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white text-xs font-medium transition"
                       >
                         <CheckCircle2 className="w-3.5 h-3.5" />
-                        Approve / Activate
+                        Approve Connection
                       </button>
                     )}
-                    {inst.status !== "SUSPENDED" && inst.slug !== "nsit-ifscs" && (
+                    {inst.status !== "SUSPENDED" && (
                       <button
                         type="button"
-                        onClick={() => updateInstitutionStatus(inst.id, "SUSPENDED")}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-red-300 bg-red-50 hover:bg-red-100 text-red-900 text-xs font-medium transition"
+                        disabled={busyInstId === inst.id}
+                        onClick={() => updateInstitutionStatus(inst.id, "SUSPENDED", inst.name)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-red-300 bg-red-50 hover:bg-red-100 disabled:opacity-50 text-red-900 text-xs font-medium transition"
                       >
                         <XCircle className="w-3.5 h-3.5" />
-                        Suspend
+                        Suspend Connection
+                      </button>
+                    )}
+                    {inst.slug !== "nsit-ifscs" && (
+                      <button
+                        type="button"
+                        disabled={busyInstId === inst.id}
+                        onClick={() => deleteInstitution(inst.id, inst.name)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-stone-300 bg-white hover:bg-stone-100 disabled:opacity-50 text-stone-700 text-xs font-medium transition"
+                        title="Remove institution"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        Remove
                       </button>
                     )}
                   </div>
                 </div>
-              ))}
+                ))
+              )}
             </div>
           </div>
         ) : tab === "users" ? (

@@ -90,6 +90,11 @@ export default function InstitutionAdminPage() {
         router.push("/login");
         return;
       }
+      if (!meRes.ok) {
+        const errData = await meRes.json().catch(() => ({}));
+        setError(formatApiError(errData?.detail, "Institution access is inactive or suspended."));
+        return;
+      }
       const meData = await meRes.json();
       setUser(meData);
 

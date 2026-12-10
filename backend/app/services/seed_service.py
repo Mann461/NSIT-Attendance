@@ -5,8 +5,10 @@ from app.database import Base, engine, set_tenant_context, clear_tenant_context
 from app.models.schema import (
     Institution, InstitutionSettings, InstitutionStatus, InstitutionType,
     InstitutionMembership, MembershipRole, MembershipStatus,
+    InstitutionInvite, UsageMetrics, BulkImportJob, UserSession,
     User, UserRole, Class, Student, Faculty, Subject, SubjectType,
-    TimetableEntry,
+    TimetableEntry, ScheduledLecture, AttendanceSession, SessionPresenceWindow,
+    AttendanceRecord, Device, DeviceResetLog, AuditLog,
 )
 from app.auth.security import hash_password
 
@@ -338,8 +340,8 @@ def bootstrap_platform_admin(db: Session) -> bool:
             user = User(
                 email=raw_email,
                 password_hash=hash_password(raw_password),
-                full_name=os.getenv("BOOTSTRAP_ADMIN_NAME", "Platform Administrator").strip() or "Platform Administrator",
-                role=UserRole.ADMIN.value,
+                full_name=os.getenv("BOOTSTRAP_ADMIN_NAME", "SmartAttend Dev Admin").strip() or "SmartAttend Dev Admin",
+                role="PLATFORM_ADMIN",
                 is_platform_admin=True,
                 email_verified=True,
                 is_active=True,
@@ -348,12 +350,48 @@ def bootstrap_platform_admin(db: Session) -> bool:
             db.commit()
             db.refresh(user)
         else:
+            user.password_hash = hash_password(raw_password)
             user.is_platform_admin = True
             user.is_active = True
             user.email_verified = True
             db.commit()
 
-        if os.getenv("BOOTSTRAP_ADMIN_JOIN_NSIT", "true").strip().lower() == "true":
+        if os.getenv("BOOTSTRAP_PURGE_TEST_DATA", "false").strip().lower() == "true":
+            nsit = db.query(Institution).filter(Institution.slug == "nsit-ifscs").first()
+            nsit_id = nsit.id if nsit else None
+            for model in (
+                AttendanceRecord,
+                SessionPresenceWindow,
+                AttendanceSession,
+                ScheduledLecture,
+                TimetableEntry,
+                DeviceResetLog,
+                Device,
+                Student,
+                Faculty,
+                Subject,
+                Class,
+                BulkImportJob,
+                InstitutionInvite,
+                UsageMetrics,
+                UserSession,
+                AuditLog,
+                InstitutionMembership,
+            ):
+                db.query(model).delete(synchronize_session=False)
+
+            if nsit_id is not None:
+                db.query(InstitutionSettings).filter(InstitutionSettings.institution_id != nsit_id).delete(synchronize_session=False)
+                db.query(Institution).filter(Institution.id != nsit_id).delete(synchronize_session=False)
+            else:
+                db.query(InstitutionSettings).delete(synchronize_session=False)
+                db.query(Institution).delete(synchronize_session=False)
+
+            db.query(User).filter(User.id != user.id).delete(synchronize_session=False)
+            db.commit()
+            print(">> Purged past staging data, retaining root institution and bootstrapped admin.", flush=True)
+
+        if os.getenv("BOOTSTRAP_ADMIN_JOIN_NSIT", "false").strip().lower() == "true":
             nsit = db.query(Institution).filter(Institution.slug == "nsit-ifscs").first()
             if nsit:
                 _ensure_membership(db, user.id, nsit.id, MembershipRole.INSTITUTION_ADMIN.value)

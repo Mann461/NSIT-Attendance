@@ -2,7 +2,7 @@ from typing import Optional
 from fastapi import Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
 
-from app.database import get_db, set_tenant_context, utc_now
+from app.database import get_db, set_tenant_context, clear_tenant_context, utc_now
 from app.auth.security import decode_access_token
 from app.models.schema import (
     User, UserSession, Institution, InstitutionStatus,
@@ -92,7 +92,7 @@ def require_platform_admin(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Platform administrator privileges required",
         )
-    set_tenant_context(db, None, is_platform_admin=True)
+    set_tenant_context(db, None, is_platform_admin=True, local=False)
     return user
 
 
@@ -130,6 +130,7 @@ def get_active_institution(
     else:
         # Backward-compatible resolution ONLY when user has a single active membership
         # and no conflicting header was supplied.
+        set_tenant_context(db, None, is_platform_admin=True, local=False)
         active_memberships = (
             db.query(InstitutionMembership)
             .join(Institution, Institution.id == InstitutionMembership.institution_id)
@@ -145,18 +146,22 @@ def get_active_institution(
             if header_inst_id is not None:
                 try:
                     if int(header_inst_id) != inst_id:
+                        clear_tenant_context(db)
                         raise HTTPException(
                             status_code=status.HTTP_403_FORBIDDEN,
                             detail="Cross-institution access denied",
                         )
                 except ValueError:
+                    clear_tenant_context(db)
                     raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid X-Institution-Id header")
         elif len(active_memberships) > 1:
+            clear_tenant_context(db)
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Active institution context required. Please select an institution.",
             )
         else:
+            clear_tenant_context(db)
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="No active institution membership found for this account",
@@ -164,26 +169,29 @@ def get_active_institution(
 
     institution = db.query(Institution).filter(Institution.id == inst_id).first()
     if not institution:
+        clear_tenant_context(db)
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Institution not found")
     if institution.status != InstitutionStatus.ACTIVE.value:
+        clear_tenant_context(db)
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=f"Institution is currently {institution.status.lower()}. Access denied.",
         )
 
-    # Verify membership BEFORE setting tenant context
+    # Set tenant RLS context BEFORE querying RLS-protected institution_memberships
+    set_tenant_context(db, institution.id, is_platform_admin=False, local=False)
     membership = db.query(InstitutionMembership).filter(
         InstitutionMembership.user_id == user.id,
         InstitutionMembership.institution_id == institution.id,
         InstitutionMembership.status == MembershipStatus.ACTIVE.value,
     ).first()
     if not membership:
+        clear_tenant_context(db)
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Active membership in this institution is required",
         )
 
-    set_tenant_context(db, institution.id, is_platform_admin=False)
     request.state.active_institution = institution
     request.state.active_membership = membership
     return institution

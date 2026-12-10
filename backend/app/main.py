@@ -226,6 +226,7 @@ async def websocket_endpoint(
 
         token_inst_id = payload.get("institution_id")
         if token_inst_id is None:
+            set_tenant_context(db, None, is_platform_admin=True, local=False)
             active_ms = (
                 db.query(InstitutionMembership)
                 .join(Institution, Institution.id == InstitutionMembership.institution_id)
@@ -251,6 +252,7 @@ async def websocket_endpoint(
             await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason="Institution inactive")
             return
 
+        set_tenant_context(db, inst_id, is_platform_admin=False, local=False)
         membership = db.query(InstitutionMembership).filter(
             InstitutionMembership.user_id == user.id,
             InstitutionMembership.institution_id == inst_id,
@@ -263,7 +265,6 @@ async def websocket_endpoint(
             await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason="Only faculty/admin authorized to monitor session")
             return
 
-        set_tenant_context(db, inst_id, is_platform_admin=False)
         session = db.query(AttendanceSession).filter(
             AttendanceSession.id == session_id,
             AttendanceSession.institution_id == inst_id,

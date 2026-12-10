@@ -6,8 +6,11 @@ from sqlalchemy.orm import Session
 from app.database import get_db, utc_now
 from app.auth.deps import require_platform_admin
 from app.models.schema import (
-    Institution, InstitutionStatus, InstitutionMembership,
-    User, Student, Faculty, AttendanceSession, AttendanceRecord, AuditLog,
+    Institution, InstitutionStatus, InstitutionMembership, InstitutionSettings,
+    InstitutionInvite, UsageMetrics, BulkImportJob, UserSession,
+    User, Student, Faculty, Class, Subject, TimetableEntry, ScheduledLecture,
+    AttendanceSession, SessionPresenceWindow, AttendanceRecord,
+    Device, DeviceResetLog, AuditLog,
 )
 from app.schemas.pydantic_models import InstitutionApprovalRequest
 
@@ -119,6 +122,57 @@ def api_platform_update_institution_status(
         "status": inst.status,
         "message": f"Institution {inst.name} is now {inst.status}.",
     }
+
+
+@router.delete("/institutions/{institution_id}")
+def api_platform_delete_institution(
+    institution_id: int,
+    db: Session = Depends(get_db),
+    platform_admin: User = Depends(require_platform_admin),
+):
+    inst = db.query(Institution).filter(Institution.id == institution_id).first()
+    if not inst:
+        raise HTTPException(status_code=404, detail="Institution not found.")
+    if inst.slug == "nsit-ifscs":
+        raise HTTPException(status_code=400, detail="Default platform institution 'nsit-ifscs' cannot be deleted.")
+
+    inst_name = inst.name
+    inst_slug = inst.slug
+
+    # Remove institution-owned records safely in FK order
+    for model in (
+        AttendanceRecord,
+        SessionPresenceWindow,
+        AttendanceSession,
+        ScheduledLecture,
+        TimetableEntry,
+        DeviceResetLog,
+        Device,
+        Student,
+        Faculty,
+        Subject,
+        Class,
+        BulkImportJob,
+        InstitutionInvite,
+        UsageMetrics,
+        InstitutionSettings,
+        InstitutionMembership,
+        UserSession,
+        AuditLog,
+    ):
+        db.query(model).filter(model.institution_id == institution_id).delete(synchronize_session=False)
+
+    db.delete(inst)
+    db.add(AuditLog(
+        institution_id=None,
+        user_id=platform_admin.id,
+        action="PLATFORM_INSTITUTION_DELETED",
+        entity="Institution",
+        entity_id=str(institution_id),
+        details=f"Platform Admin removed institution '{inst_name}' ({inst_slug}).",
+    ))
+    db.commit()
+    return {"deleted": True, "institution_id": institution_id, "message": f"Removed institution '{inst_name}'."}
 
 
 @router.get("/users")

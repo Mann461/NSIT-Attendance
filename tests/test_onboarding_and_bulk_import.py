@@ -116,6 +116,13 @@ def test_institution_registration_approval_and_suspension_flow():
     })
     assert r_login_susp.status_code == 403
 
+    # 4. Platform Admin can remove a non-root institution, while root nsit-ifscs is protected
+    r_del_root = client.delete("/api/v1/platform/institutions/1", headers=pa_hdr)
+    assert r_del_root.status_code == 400
+    r_del = client.delete(f"/api/v1/platform/institutions/{inst_id}", headers=pa_hdr)
+    assert r_del.status_code == 200
+    assert r_del.json()["deleted"] is True
+
 
 def test_invitation_lifecycle_manual_account_and_privilege_escalation_guard():
     auth_rate_limiter.reset()
