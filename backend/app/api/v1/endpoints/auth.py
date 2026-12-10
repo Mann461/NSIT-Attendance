@@ -1,6 +1,6 @@
 import datetime
 import secrets
-from typing import Optional, List
+from typing import Any, Optional, List
 from fastapi import APIRouter, Depends, HTTPException, status, Response, Request
 from sqlalchemy.orm import Session
 
@@ -87,7 +87,8 @@ def _build_user_response(
     user: User,
     active_institution: Optional[Institution],
     active_role: Optional[str],
-    memberships: List[InstitutionMembership],
+    memberships: List[Any],
+    inst_summary: Optional[InstitutionSummary] = None,
 ) -> UserResponse:
     stu_prof = None
     fac_prof = None
@@ -110,6 +111,15 @@ def _build_user_response(
     if legacy_role == MembershipRole.INSTITUTION_ADMIN.value and user.role == "ADMIN":
         legacy_role = "ADMIN"
 
+    serialized_memberships = (
+        memberships
+        if (memberships and isinstance(memberships[0], MembershipSummary))
+        else _serialize_memberships(memberships)
+    )
+    resolved_inst_summary = (
+        inst_summary if inst_summary is not None else _serialize_institution(active_institution)
+    )
+
     return UserResponse(
         id=user.id,
         email=user.email,
@@ -117,9 +127,9 @@ def _build_user_response(
         role=legacy_role,
         is_platform_admin=bool(user.is_platform_admin),
         email_verified=bool(user.email_verified),
-        active_institution=_serialize_institution(active_institution),
+        active_institution=resolved_inst_summary,
         active_role=active_role,
-        memberships=_serialize_memberships(memberships),
+        memberships=serialized_memberships,
         student_profile=stu_prof,
         faculty_profile=fac_prof,
     )
@@ -132,15 +142,23 @@ def _issue_session_tokens(
     active_role: str,
     response: Response,
     request: Request,
-    memberships: List[InstitutionMembership],
+    memberships: List[Any],
 ) -> dict:
-    # Establish active tenant / platform context before touching RLS-protected Student/Device/Membership rows
+    # Serialize cross-institution memberships BEFORE narrowing RLS and committing
+    memberships_payload = (
+        memberships
+        if (memberships and isinstance(memberships[0], MembershipSummary))
+        else _serialize_memberships(memberships)
+    )
+
+    # Establish active tenant / platform context before touching RLS-protected Student/Device/Settings rows
     set_tenant_context(
         db,
         institution.id if institution else None,
         is_platform_admin=(institution is None and bool(user.is_platform_admin)),
         local=False,
     )
+    active_inst_summary = _serialize_institution(institution)
     jti = secrets.token_urlsafe(16)
     refresh_raw = generate_refresh_token()
     now = utc_now()
@@ -218,10 +236,12 @@ def _issue_session_tokens(
         "refresh_token": refresh_raw,
         "token_type": "bearer",
         "requires_institution_selection": False,
-        "active_institution": _serialize_institution(institution),
+        "active_institution": active_inst_summary,
         "active_role": active_role,
-        "memberships": _serialize_memberships(memberships),
-        "user": _build_user_response(db, user, institution, active_role, memberships),
+        "memberships": memberships_payload,
+        "user": _build_user_response(
+            db, user, institution, active_role, memberships_payload, inst_summary=active_inst_summary
+        ),
     }
 
 
@@ -382,14 +402,18 @@ def select_institution(
             detail=f"Institution is {institution.status.lower()} and cannot be selected.",
         )
 
-    set_tenant_context(db, institution.id, is_platform_admin=bool(user.is_platform_admin), local=False)
+    set_tenant_context(db, None, is_platform_admin=True, local=False)
     memberships = _get_user_active_memberships(db, user.id)
     chosen_m = next((m for m in memberships if m.institution_id == institution.id), None)
     if not chosen_m:
+        clear_tenant_context(db)
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="You do not belong to the requested institution.",
         )
+
+    memberships_payload = _serialize_memberships(memberships)
+    chosen_role = chosen_m.role
 
     # Revoke prior session jti when switching institutions
     old_jti = payload.get("jti")
@@ -399,7 +423,7 @@ def select_institution(
             old_sess.revoked_at = utc_now()
             db.commit()
 
-    return _issue_session_tokens(db, user, institution, chosen_m.role, response, request, memberships)
+    return _issue_session_tokens(db, user, institution, chosen_role, response, request, memberships_payload)
 
 
 @router.post("/refresh", response_model=TokenResponse)
@@ -426,21 +450,20 @@ def refresh_access_token(
     sess.revoked_at = utc_now()
     db.commit()
 
-    set_tenant_context(
-        db,
-        sess.institution_id,
-        is_platform_admin=(sess.institution_id is None and bool(user.is_platform_admin)),
-        local=False,
-    )
+    set_tenant_context(db, None, is_platform_admin=True, local=False)
     memberships = _get_user_active_memberships(db, user.id)
+    memberships_payload = _serialize_memberships(memberships)
     if sess.institution_id is not None:
         chosen_m = next((m for m in memberships if m.institution_id == sess.institution_id), None)
         if not chosen_m:
+            clear_tenant_context(db)
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Institution membership no longer active")
-        return _issue_session_tokens(db, user, chosen_m.institution, chosen_m.role, response, request, memberships)
+        return _issue_session_tokens(
+            db, user, chosen_m.institution, chosen_m.role, response, request, memberships_payload
+        )
 
     if user.is_platform_admin:
-        return _issue_session_tokens(db, user, None, "PLATFORM_ADMIN", response, request, memberships)
+        return _issue_session_tokens(db, user, None, "PLATFORM_ADMIN", response, request, memberships_payload)
 
     raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="No valid session scope")
 
@@ -457,6 +480,7 @@ def get_me(
 
     set_tenant_context(db, None, is_platform_admin=True, local=False)
     memberships = _get_user_active_memberships(db, user.id)
+    memberships_payload = _serialize_memberships(memberships)
     inst_id = payload.get("institution_id")
     active_inst = None
     active_role = "PLATFORM_ADMIN" if user.is_platform_admin and inst_id is None else None
@@ -478,7 +502,7 @@ def get_me(
         is_platform_admin=(active_inst is None and bool(user.is_platform_admin)),
         local=False,
     )
-    return _build_user_response(db, user, active_inst, active_role, memberships)
+    return _build_user_response(db, user, active_inst, active_role, memberships_payload)
 
 
 @router.get("/memberships", response_model=List[MembershipSummary])
