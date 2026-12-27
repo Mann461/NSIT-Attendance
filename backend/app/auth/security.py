@@ -79,20 +79,23 @@ def generate_temp_password(length: int = 14) -> str:
     Generates a unique, cryptographically secure temporary password using Python `secrets`.
     Excludes ambiguous characters (0/O, 1/l/I) for usability while guaranteeing
     uppercase, lowercase, digit, and special character requirements.
+    Always starts with an alphanumeric character so CSV formula-sanitization never
+    prepends a quote to the password.
     """
     final_len = max(12, length)
-    chars = [
+    first_char = secrets.choice(_TEMP_PWD_UPPER + _TEMP_PWD_LOWER + _TEMP_PWD_DIGITS)
+    rest = [
         secrets.choice(_TEMP_PWD_UPPER),
         secrets.choice(_TEMP_PWD_LOWER),
         secrets.choice(_TEMP_PWD_DIGITS),
         secrets.choice(_TEMP_PWD_SPECIAL),
     ]
-    chars.extend(secrets.choice(_TEMP_PWD_ALL) for _ in range(final_len - 4))
-    # Fisher-Yates shuffle with CSPRNG
-    for i in range(len(chars) - 1, 0, -1):
+    rest.extend(secrets.choice(_TEMP_PWD_ALL) for _ in range(final_len - 5))
+    # Fisher-Yates shuffle on positions 1..N with CSPRNG
+    for i in range(len(rest) - 1, 0, -1):
         j = secrets.randbelow(i + 1)
-        chars[i], chars[j] = chars[j], chars[i]
-    return "".join(chars)
+        rest[i], rest[j] = rest[j], rest[i]
+    return first_char + "".join(rest)
 
 
 def validate_password_policy(password: str) -> Optional[str]:

@@ -5,10 +5,13 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session, joinedload
 
-from app.database import get_db, set_tenant_context
+from app.database import get_db, set_tenant_context, utc_now
 from app.models.schema import (
     Institution, InstitutionStatus, InstitutionMembership,
-    Class, Subject, TimetableEntry, Student, Faculty, Device, DeviceStatus, User, AuditLog,
+    InstitutionInvite, BulkImportJob, UserSession, PasswordResetToken,
+    Class, Subject, TimetableEntry, Student, Faculty,
+    Device, DeviceStatus, DeviceResetLog, DeviceReplacementRequest,
+    AttendanceRecord, User, AuditLog,
 )
 from app.schemas.pydantic_models import (
     InstitutionRegisterRequest, InstitutionSettingsUpdateRequest,
@@ -406,6 +409,109 @@ def api_update_faculty(
     return {"id": fac.id, "message": "Faculty profile updated."}
 
 
+def _cleanup_orphaned_user(db: Session, user_id: int, actor_user_id: int) -> None:
+    """Deletes a global User only if they have no remaining memberships or profiles."""
+    if user_id == actor_user_id:
+        return
+    u = db.query(User).filter(User.id == user_id).first()
+    if not u or u.is_platform_admin:
+        return
+    rem_m = db.query(func.count(InstitutionMembership.id)).filter(InstitutionMembership.user_id == user_id).scalar() or 0
+    rem_s = db.query(func.count(Student.id)).filter(Student.user_id == user_id).scalar() or 0
+    rem_f = db.query(func.count(Faculty.id)).filter(Faculty.user_id == user_id).scalar() or 0
+    if rem_m > 0 or rem_s > 0 or rem_f > 0:
+        return
+    db.query(BulkImportJob).filter(BulkImportJob.uploaded_by_user_id == user_id).update(
+        {BulkImportJob.uploaded_by_user_id: actor_user_id}, synchronize_session=False
+    )
+    db.query(DeviceResetLog).filter(DeviceResetLog.faculty_user_id == user_id).update(
+        {DeviceResetLog.faculty_user_id: actor_user_id}, synchronize_session=False
+    )
+    db.query(InstitutionMembership).filter(InstitutionMembership.invited_by_user_id == user_id).update(
+        {InstitutionMembership.invited_by_user_id: None}, synchronize_session=False
+    )
+    db.query(InstitutionInvite).filter(InstitutionInvite.invited_by_user_id == user_id).update(
+        {InstitutionInvite.invited_by_user_id: None}, synchronize_session=False
+    )
+    db.query(InstitutionInvite).filter(InstitutionInvite.accepted_by_user_id == user_id).update(
+        {InstitutionInvite.accepted_by_user_id: None}, synchronize_session=False
+    )
+    db.query(InstitutionInvite).filter(InstitutionInvite.revoked_by_user_id == user_id).update(
+        {InstitutionInvite.revoked_by_user_id: None}, synchronize_session=False
+    )
+    db.query(Device).filter(Device.revoked_by_user_id == user_id).update(
+        {Device.revoked_by_user_id: None}, synchronize_session=False
+    )
+    db.query(DeviceReplacementRequest).filter(DeviceReplacementRequest.reviewed_by_user_id == user_id).update(
+        {DeviceReplacementRequest.reviewed_by_user_id: None}, synchronize_session=False
+    )
+    db.query(AuditLog).filter(AuditLog.user_id == user_id).update(
+        {AuditLog.user_id: None}, synchronize_session=False
+    )
+    db.query(PasswordResetToken).filter(PasswordResetToken.user_id == user_id).delete(synchronize_session=False)
+    db.query(UserSession).filter(UserSession.user_id == user_id).delete(synchronize_session=False)
+    db.delete(u)
+
+
+@router.delete("/current/faculty/{faculty_id}")
+def api_delete_faculty(
+    faculty_id: int,
+    db: Session = Depends(get_db),
+    institution: Institution = Depends(get_active_institution),
+    membership: InstitutionMembership = Depends(require_institution_admin),
+):
+    fac = db.query(Faculty).options(joinedload(Faculty.user)).filter(
+        Faculty.id == faculty_id,
+        Faculty.institution_id == institution.id,
+    ).first()
+    if not fac:
+        raise HTTPException(status_code=404, detail="Faculty profile not found.")
+    if fac.user_id == membership.user_id:
+        raise HTTPException(status_code=400, detail="You cannot remove your own active account.")
+
+    tt_cnt = db.query(func.count(TimetableEntry.id)).filter(
+        TimetableEntry.institution_id == institution.id,
+        TimetableEntry.faculty_id == fac.id,
+    ).scalar() or 0
+    if tt_cnt > 0:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"Cannot remove faculty '{fac.user.full_name}' ({fac.employee_code}) while assigned to "
+                f"{tt_cnt} timetable slot(s)."
+            ),
+        )
+
+    target_user_id = fac.user_id
+    fac_name = fac.user.full_name
+    fac_code = fac.employee_code
+
+    db.query(UserSession).filter(
+        UserSession.user_id == target_user_id,
+        UserSession.institution_id == institution.id,
+    ).update({UserSession.revoked_at: utc_now()}, synchronize_session=False)
+
+    db.delete(fac)
+    db.query(InstitutionMembership).filter(
+        InstitutionMembership.user_id == target_user_id,
+        InstitutionMembership.institution_id == institution.id,
+    ).delete(synchronize_session=False)
+    db.flush()
+
+    _cleanup_orphaned_user(db, target_user_id, membership.user_id)
+
+    db.add(AuditLog(
+        institution_id=institution.id,
+        user_id=membership.user_id,
+        action="FACULTY_REMOVED",
+        entity="Faculty",
+        entity_id=str(faculty_id),
+        details=f"Removed faculty '{fac_name}' ({fac_code}) from institution.",
+    ))
+    db.commit()
+    return {"deleted": True, "id": faculty_id, "message": f"Removed faculty '{fac_name}'."}
+
+
 @router.get("/current/students")
 def api_list_students(
     class_id: Optional[int] = Query(None),
@@ -531,6 +637,67 @@ def api_update_student(
     ))
     db.commit()
     return {"id": stu.id, "message": "Student profile updated."}
+
+
+@router.delete("/current/students/{student_id}")
+def api_delete_student(
+    student_id: int,
+    db: Session = Depends(get_db),
+    institution: Institution = Depends(get_active_institution),
+    membership: InstitutionMembership = Depends(require_institution_admin),
+):
+    stu = db.query(Student).options(joinedload(Student.user)).filter(
+        Student.id == student_id,
+        Student.institution_id == institution.id,
+    ).first()
+    if not stu:
+        raise HTTPException(status_code=404, detail="Student not found.")
+
+    target_user_id = stu.user_id
+    stu_name = stu.user.full_name
+    stu_enroll = stu.enrollment_no
+
+    db.query(UserSession).filter(
+        UserSession.user_id == target_user_id,
+        UserSession.institution_id == institution.id,
+    ).update({UserSession.revoked_at: utc_now()}, synchronize_session=False)
+
+    db.query(AttendanceRecord).filter(
+        AttendanceRecord.institution_id == institution.id,
+        AttendanceRecord.student_id == stu.id,
+    ).delete(synchronize_session=False)
+    db.query(DeviceReplacementRequest).filter(
+        DeviceReplacementRequest.institution_id == institution.id,
+        DeviceReplacementRequest.student_id == stu.id,
+    ).delete(synchronize_session=False)
+    db.query(DeviceResetLog).filter(
+        DeviceResetLog.institution_id == institution.id,
+        DeviceResetLog.student_id == stu.id,
+    ).delete(synchronize_session=False)
+    db.query(Device).filter(
+        Device.institution_id == institution.id,
+        Device.student_id == stu.id,
+    ).delete(synchronize_session=False)
+
+    db.delete(stu)
+    db.query(InstitutionMembership).filter(
+        InstitutionMembership.user_id == target_user_id,
+        InstitutionMembership.institution_id == institution.id,
+    ).delete(synchronize_session=False)
+    db.flush()
+
+    _cleanup_orphaned_user(db, target_user_id, membership.user_id)
+
+    db.add(AuditLog(
+        institution_id=institution.id,
+        user_id=membership.user_id,
+        action="STUDENT_REMOVED",
+        entity="Student",
+        entity_id=str(student_id),
+        details=f"Removed student '{stu_name}' ({stu_enroll}) from institution.",
+    ))
+    db.commit()
+    return {"deleted": True, "id": student_id, "message": f"Removed student '{stu_name}'."}
 
 
 @router.get("/current/timetable")

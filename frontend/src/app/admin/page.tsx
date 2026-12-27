@@ -133,6 +133,13 @@ export default function InstitutionAdminPage() {
     code: string;
   } | null>(null);
   const [deletingClassId, setDeletingClassId] = useState<number | null>(null);
+  const [confirmRemoveMember, setConfirmRemoveMember] = useState<{
+    kind: "student" | "faculty";
+    id: number;
+    name: string;
+    detail: string;
+  } | null>(null);
+  const [removingMemberId, setRemovingMemberId] = useState<number | null>(null);
   const [subCode, setSubCode] = useState("");
   const [subName, setSubName] = useState("");
   const [subType, setSubType] = useState("THEORY");
@@ -570,6 +577,31 @@ export default function InstitutionAdminPage() {
     }
   };
 
+  const executeRemoveMember = async () => {
+    if (!confirmRemoveMember) return;
+    setRemovingMemberId(confirmRemoveMember.id);
+    try {
+      const endpoint =
+        confirmRemoveMember.kind === "student"
+          ? `/api/v1/institutions/current/students/${confirmRemoveMember.id}`
+          : `/api/v1/institutions/current/faculty/${confirmRemoveMember.id}`;
+      const res = await fetchWithAuth(endpoint, { method: "DELETE" });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast.error("Remove failed", formatApiError(d?.detail));
+        return;
+      }
+      toast.success(
+        confirmRemoveMember.kind === "student" ? "Student removed" : "Faculty removed",
+        d.message || `Removed ${confirmRemoveMember.name}.`
+      );
+      await loadAll();
+    } finally {
+      setRemovingMemberId(null);
+      setConfirmRemoveMember(null);
+    }
+  };
+
   const handleCreateSubject = async (e: React.FormEvent) => {
     e.preventDefault();
     const res = await fetchWithAuth("/api/v1/institutions/current/subjects", {
@@ -927,6 +959,22 @@ export default function InstitutionAdminPage() {
                               Reset Phone
                             </Button>
                           )}
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            loading={removingMemberId === s.id}
+                            onClick={() =>
+                              setConfirmRemoveMember({
+                                kind: "student",
+                                id: s.id,
+                                name: s.full_name,
+                                detail: s.enrollment_no,
+                              })
+                            }
+                          >
+                            <Trash2 className="w-3 h-3 text-[#DC5555]" />
+                            Remove
+                          </Button>
                         </td>
                       </tr>
                     ))}
@@ -1010,7 +1058,7 @@ export default function InstitutionAdminPage() {
                             {f.must_change_password ? "TEMP" : "ACTIVE"}
                           </Badge>
                         </td>
-                        <td className="px-4 py-3 text-right">
+                        <td className="px-4 py-3 text-right space-x-1.5 whitespace-nowrap">
                           <Button
                             size="sm"
                             variant="outline"
@@ -1020,6 +1068,22 @@ export default function InstitutionAdminPage() {
                           >
                             <KeyRound className="w-3 h-3" />
                             Reset Pwd
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            loading={removingMemberId === f.id}
+                            onClick={() =>
+                              setConfirmRemoveMember({
+                                kind: "faculty",
+                                id: f.id,
+                                name: f.full_name,
+                                detail: f.employee_code,
+                              })
+                            }
+                          >
+                            <Trash2 className="w-3 h-3 text-[#DC5555]" />
+                            Remove
                           </Button>
                         </td>
                       </tr>
@@ -1900,6 +1964,20 @@ export default function InstitutionAdminPage() {
         loading={deletingClassId !== null}
         onCancel={() => setConfirmDeleteClass(null)}
         onConfirm={executeDeleteClass}
+      />
+
+      <ConfirmDialog
+        open={Boolean(confirmRemoveMember)}
+        title={confirmRemoveMember?.kind === "student" ? "Remove Student" : "Remove Faculty"}
+        message={
+          confirmRemoveMember?.kind === "student"
+            ? `Remove student "${confirmRemoveMember?.name}" (${confirmRemoveMember?.detail}) and their device/attendance records from this institution?`
+            : `Remove faculty "${confirmRemoveMember?.name}" (${confirmRemoveMember?.detail}) from this institution? (Faculty assigned to timetable slots cannot be removed until slots are cleared.)`
+        }
+        confirmLabel="Remove"
+        loading={removingMemberId !== null}
+        onCancel={() => setConfirmRemoveMember(null)}
+        onConfirm={executeRemoveMember}
       />
     </AppShell>
   );
