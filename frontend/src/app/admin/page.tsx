@@ -18,6 +18,7 @@ import {
   Search,
   Settings,
   Smartphone,
+  Trash2,
   UserPlus,
   Users,
 } from "lucide-react";
@@ -126,6 +127,12 @@ export default function InstitutionAdminPage() {
   const [clsCode, setClsCode] = useState("");
   const [clsSem, setClsSem] = useState("I");
   const [clsRoom, setClsRoom] = useState("");
+  const [confirmDeleteClass, setConfirmDeleteClass] = useState<{
+    id: number;
+    name: string;
+    code: string;
+  } | null>(null);
+  const [deletingClassId, setDeletingClassId] = useState<number | null>(null);
   const [subCode, setSubCode] = useState("");
   const [subName, setSubName] = useState("");
   const [subType, setSubType] = useState("THEORY");
@@ -543,6 +550,26 @@ export default function InstitutionAdminPage() {
     }
   };
 
+  const executeDeleteClass = async () => {
+    if (!confirmDeleteClass) return;
+    setDeletingClassId(confirmDeleteClass.id);
+    try {
+      const res = await fetchWithAuth(`/api/v1/institutions/current/classes/${confirmDeleteClass.id}`, {
+        method: "DELETE",
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast.error("Cannot remove class", formatApiError(d?.detail));
+        return;
+      }
+      toast.success("Class removed", d.message || `Removed ${confirmDeleteClass.name}.`);
+      await loadAll();
+    } finally {
+      setDeletingClassId(null);
+      setConfirmDeleteClass(null);
+    }
+  };
+
   const handleCreateSubject = async (e: React.FormEvent) => {
     e.preventDefault();
     const res = await fetchWithAuth("/api/v1/institutions/current/subjects", {
@@ -830,7 +857,7 @@ export default function InstitutionAdminPage() {
                   <option value="">All Classes</option>
                   {classes.map((c) => (
                     <option key={c.id} value={c.id}>
-                      {c.name}
+                      {c.name} ({c.code})
                     </option>
                   ))}
                 </select>
@@ -1579,15 +1606,90 @@ export default function InstitutionAdminPage() {
           </div>
         ) : tab === "academics" ? (
           <div className="space-y-6">
+            <Card className="overflow-hidden">
+              <div className="px-5 py-4 border-b border-[#E8EAF1] flex items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-sm font-semibold text-[#171B2C]">
+                    Classes ({classes.length})
+                  </h2>
+                  <p className="text-xs text-[#737B90] mt-0.5">
+                    Manage academic cohorts. Only classes with 0 students and 0 timetable slots can be removed.
+                  </p>
+                </div>
+              </div>
+              {classes.length === 0 ? (
+                <EmptyState
+                  icon={BookOpen}
+                  title="No classes yet"
+                  description="Create your first class cohort using the form below."
+                />
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-xs text-left">
+                    <thead className="bg-[#F7F8FC] border-b border-[#E8EAF1] text-[11px] uppercase text-[#737B90]">
+                      <tr>
+                        <th className="px-4 py-3">Class Name</th>
+                        <th className="px-4 py-3">Code</th>
+                        <th className="px-4 py-3">Semester</th>
+                        <th className="px-4 py-3">Room</th>
+                        <th className="px-4 py-3">Year</th>
+                        <th className="px-4 py-3 text-right">Students</th>
+                        <th className="px-4 py-3 text-right">Slots</th>
+                        <th className="px-4 py-3 text-right">Action</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#F1F3F9]">
+                      {classes.map((c) => {
+                        const inUse = (c.student_count ?? 0) > 0 || (c.timetable_count ?? 0) > 0;
+                        return (
+                          <tr key={c.id} className="hover:bg-[#F7F8FC]/60">
+                            <td className="px-4 py-3 font-medium text-[#171B2C]">{c.name}</td>
+                            <td className="px-4 py-3 font-mono text-[#4F46E5]">{c.code}</td>
+                            <td className="px-4 py-3 text-[#64748B]">{c.semester}</td>
+                            <td className="px-4 py-3 font-mono text-[#737B90]">{c.room_no}</td>
+                            <td className="px-4 py-3 font-mono text-[#737B90]">{c.academic_year}</td>
+                            <td className="px-4 py-3 text-right font-mono tabular-nums">{c.student_count ?? 0}</td>
+                            <td className="px-4 py-3 text-right font-mono tabular-nums">{c.timetable_count ?? 0}</td>
+                            <td className="px-4 py-3 text-right">
+                              {inUse ? (
+                                <span
+                                  title="Reassign or remove enrolled students and timetable slots first"
+                                  className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-[#F1F3F9] text-[#737B90]"
+                                >
+                                  In use
+                                </span>
+                              ) : (
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  loading={deletingClassId === c.id}
+                                  onClick={() =>
+                                    setConfirmDeleteClass({ id: c.id, name: c.name, code: c.code })
+                                  }
+                                >
+                                  <Trash2 className="w-3.5 h-3.5 text-[#DC5555]" />
+                                  Remove
+                                </Button>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </Card>
+
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
               <Card className="p-5 space-y-3">
-                <h2 className="text-sm font-semibold text-[#171B2C]">Create Class</h2>
+                <h2 className="text-sm font-semibold text-[#171B2C]">Add Class</h2>
                 <form onSubmit={handleCreateClass} className="space-y-3">
-                  <input required value={clsName} onChange={(e) => setClsName(e.target.value)} placeholder="Class Name (e.g. CSE-A)" className={fieldInputClass} />
-                  <input required value={clsCode} onChange={(e) => setClsCode(e.target.value)} placeholder="Code (e.g. CSEA-2026)" className={fieldInputClass} />
+                  <input required value={clsName} onChange={(e) => setClsName(e.target.value)} placeholder="Class Name (e.g. B.Tech-M.Tech CSE)" className={fieldInputClass} />
+                  <input required value={clsCode} onChange={(e) => setClsCode(e.target.value)} placeholder="Class Code (e.g. CSE-SEM3)" className={fieldInputClass} />
                   <div className="grid grid-cols-2 gap-2">
-                    <input required value={clsSem} onChange={(e) => setClsSem(e.target.value)} placeholder="Semester" className={fieldInputClass} />
-                    <input required value={clsRoom} onChange={(e) => setClsRoom(e.target.value)} placeholder="Room" className={fieldInputClass} />
+                    <input required value={clsSem} onChange={(e) => setClsSem(e.target.value)} placeholder="Semester (e.g. III)" className={fieldInputClass} />
+                    <input required value={clsRoom} onChange={(e) => setClsRoom(e.target.value)} placeholder="Room (e.g. 109)" className={fieldInputClass} />
                   </div>
                   <Button type="submit" className="w-full">Add Class</Button>
                 </form>
@@ -1610,7 +1712,7 @@ export default function InstitutionAdminPage() {
                 <h2 className="text-sm font-semibold text-[#171B2C]">Add Timetable Slot</h2>
                 <form onSubmit={handleCreateTimetable} className="space-y-2.5">
                   <select value={ttClassId} onChange={(e) => setTtClassId(e.target.value)} className={fieldSelectClass}>
-                    {classes.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                    {classes.map((c) => <option key={c.id} value={c.id}>{c.name} ({c.code})</option>)}
                   </select>
                   <select value={ttSubjectId} onChange={(e) => setTtSubjectId(e.target.value)} className={fieldSelectClass}>
                     {subjects.map((s) => <option key={s.id} value={s.id}>{s.code} · {s.name}</option>)}
@@ -1788,6 +1890,16 @@ export default function InstitutionAdminPage() {
         confirmLabel="Revoke Device"
         onCancel={() => setConfirmDeviceReset(null)}
         onConfirm={executeDeviceReset}
+      />
+
+      <ConfirmDialog
+        open={Boolean(confirmDeleteClass)}
+        title="Remove Class Cohort"
+        message={`Permanently remove class "${confirmDeleteClass?.name}" (${confirmDeleteClass?.code})? Only unused classes with 0 students and 0 timetable slots can be removed.`}
+        confirmLabel="Delete Class"
+        loading={deletingClassId !== null}
+        onCancel={() => setConfirmDeleteClass(null)}
+        onConfirm={executeDeleteClass}
       />
     </AppShell>
   );

@@ -2,7 +2,7 @@ import datetime
 import re
 from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import or_
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session, joinedload
 
 from app.database import get_db, set_tenant_context
@@ -160,6 +160,18 @@ def api_list_classes(
     membership: InstitutionMembership = Depends(get_current_membership),
 ):
     rows = db.query(Class).filter(Class.institution_id == institution.id).order_by(Class.id.asc()).all()
+    stu_counts = dict(
+        db.query(Student.class_id, func.count(Student.id))
+        .filter(Student.institution_id == institution.id)
+        .group_by(Student.class_id)
+        .all()
+    )
+    tt_counts = dict(
+        db.query(TimetableEntry.class_id, func.count(TimetableEntry.id))
+        .filter(TimetableEntry.institution_id == institution.id)
+        .group_by(TimetableEntry.class_id)
+        .all()
+    )
     return [
         {
             "id": c.id,
@@ -171,6 +183,8 @@ def api_list_classes(
             "academic_year": c.academic_year,
             "term_start": c.term_start.isoformat(),
             "term_end": c.term_end.isoformat(),
+            "student_count": stu_counts.get(c.id, 0),
+            "timetable_count": tt_counts.get(c.id, 0),
         }
         for c in rows
     ]
@@ -204,6 +218,56 @@ def api_create_class(
     db.commit()
     db.refresh(cls)
     return {"id": cls.id, "code": cls.code, "name": cls.name}
+
+
+@router.delete("/current/classes/{class_id}")
+def api_delete_class(
+    class_id: int,
+    db: Session = Depends(get_db),
+    institution: Institution = Depends(get_active_institution),
+    membership: InstitutionMembership = Depends(require_institution_admin),
+):
+    cls = db.query(Class).filter(
+        Class.id == class_id,
+        Class.institution_id == institution.id,
+    ).first()
+    if not cls:
+        raise HTTPException(status_code=404, detail="Class not found in this institution.")
+
+    stu_cnt = db.query(func.count(Student.id)).filter(
+        Student.institution_id == institution.id,
+        Student.class_id == cls.id,
+    ).scalar() or 0
+    tt_cnt = db.query(func.count(TimetableEntry.id)).filter(
+        TimetableEntry.institution_id == institution.id,
+        TimetableEntry.class_id == cls.id,
+    ).scalar() or 0
+    if stu_cnt > 0 or tt_cnt > 0:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"Cannot remove class '{cls.name}' ({cls.code}) while it has "
+                f"{stu_cnt} enrolled student(s) and {tt_cnt} timetable slot(s)."
+            ),
+        )
+
+    cls_name = cls.name
+    cls_code = cls.code
+    db.delete(cls)
+    db.add(AuditLog(
+        institution_id=institution.id,
+        user_id=membership.user_id,
+        action="CLASS_DELETED",
+        entity="Class",
+        entity_id=str(class_id),
+        details=f"Removed unused class '{cls_name}' ({cls_code}).",
+    ))
+    db.commit()
+    return {
+        "deleted": True,
+        "id": class_id,
+        "message": f"Removed class '{cls_name}' ({cls_code}).",
+    }
 
 
 @router.get("/current/subjects")
