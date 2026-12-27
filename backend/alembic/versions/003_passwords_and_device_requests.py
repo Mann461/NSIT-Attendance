@@ -1,6 +1,6 @@
-"""003_passwords_and_device_requests
+"""003_pwd_and_device_requests
 
-Revision ID: 003_passwords_and_device_requests
+Revision ID: 003_pwd_and_device_requests
 Revises: 002_multi_tenant_saas
 Create Date: 2026-12-27 16:00:00.000000
 
@@ -16,7 +16,7 @@ from alembic import op
 import sqlalchemy as sa
 
 
-revision: str = "003_passwords_and_device_requests"
+revision: str = "003_pwd_and_device_requests"  # <= 32 chars for PostgreSQL alembic_version
 down_revision: Union[str, None] = "002_multi_tenant_saas"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
