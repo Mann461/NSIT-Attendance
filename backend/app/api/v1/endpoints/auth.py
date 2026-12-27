@@ -604,8 +604,11 @@ def change_password(
     ).update({UserSession.revoked_at: now}, synchronize_session=False)
 
     inst_id_raw = payload.get("institution_id")
+    inst_id_val = int(inst_id_raw) if inst_id_raw is not None else None
+    # Establish RLS context before inserting AuditLog (audit_logs enforces FORCE ROW LEVEL SECURITY)
+    set_tenant_context(db, inst_id_val, is_platform_admin=(inst_id_val is None), local=False)
     db.add(AuditLog(
-        institution_id=int(inst_id_raw) if inst_id_raw is not None else None,
+        institution_id=inst_id_val,
         user_id=user.id,
         action="PASSWORD_CHANGED",
         entity="User",
@@ -677,16 +680,20 @@ def forgot_password(
             expires_at=now + datetime.timedelta(hours=1),
             ip_address=client_ip,
         ))
-        db.add(AuditLog(
-            institution_id=None,
-            user_id=user.id,
-            action="PASSWORD_RESET_REQUESTED",
-            entity="User",
-            entity_id=str(user.id),
-            details="Password reset token generated (delivery via configured mail provider or admin reset).",
-            ip_address=client_ip,
-        ))
-        db.commit()
+        set_tenant_context(db, None, is_platform_admin=True, local=False)
+        try:
+            db.add(AuditLog(
+                institution_id=None,
+                user_id=user.id,
+                action="PASSWORD_RESET_REQUESTED",
+                entity="User",
+                entity_id=str(user.id),
+                details="Password reset token generated (delivery via configured mail provider or admin reset).",
+                ip_address=client_ip,
+            ))
+            db.commit()
+        finally:
+            clear_tenant_context(db)
 
     # Always return generic message to prevent account enumeration
     return {
@@ -731,14 +738,18 @@ def reset_password(
         UserSession.revoked_at.is_(None),
     ).update({UserSession.revoked_at: now}, synchronize_session=False)
 
-    db.add(AuditLog(
-        institution_id=None,
-        user_id=user.id,
-        action="PASSWORD_RESET_COMPLETED",
-        entity="User",
-        entity_id=str(user.id),
-        details="User reset password via single-use reset token.",
-        ip_address=request.client.host if request.client else None,
-    ))
-    db.commit()
+    set_tenant_context(db, None, is_platform_admin=True, local=False)
+    try:
+        db.add(AuditLog(
+            institution_id=None,
+            user_id=user.id,
+            action="PASSWORD_RESET_COMPLETED",
+            entity="User",
+            entity_id=str(user.id),
+            details="User reset password via single-use reset token.",
+            ip_address=request.client.host if request.client else None,
+        ))
+        db.commit()
+    finally:
+        clear_tenant_context(db)
     return {"message": "Password updated successfully. You may now sign in with your new password."}
