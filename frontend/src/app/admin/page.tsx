@@ -476,10 +476,17 @@ export default function InstitutionAdminPage() {
         toast.error("Bulk import failed", formatApiError(data?.detail));
         return;
       }
-      toast.success(
-        "Import completed",
-        `${data.success_count ?? 0} created, ${data.skipped_count ?? 0} skipped.`
-      );
+      if (data.idempotent_replay) {
+        toast.info(
+          "Already imported",
+          `This exact file was already committed (${data.success_count ?? 0} created, ${data.skipped_count ?? 0} skipped).`
+        );
+      } else {
+        toast.success(
+          "Import completed",
+          `${data.success_count ?? 0} created, ${data.skipped_count ?? 0} skipped.`
+        );
+      }
       if (Array.isArray(data.generated_credentials) && data.generated_credentials.length > 0) {
         setGeneratedCreds(data.generated_credentials);
       }

@@ -511,12 +511,20 @@ async def api_bulk_commit(
         column_mapping=mapping_dict,
     )
 
-    # Idempotency check by (institution_id, import_type, file_hash)
+    # Do not lock file_hash with an empty failed import when zero rows are valid
+    if preview["valid_count"] == 0:
+        raise HTTPException(
+            status_code=400,
+            detail="No valid rows found in uploaded file. Fix the reported validation errors before committing.",
+        )
+
+    # Idempotency check by (institution_id, import_type, file_hash) — only replay jobs that actually imported rows
     existing_job = db.query(BulkImportJob).filter(
         BulkImportJob.institution_id == institution.id,
         BulkImportJob.import_type == preview["import_type"],
         BulkImportJob.file_hash == preview["file_hash"],
         BulkImportJob.status == BulkImportStatus.COMPLETED.value,
+        BulkImportJob.success_count > 0,
     ).first()
     if existing_job:
         return {
