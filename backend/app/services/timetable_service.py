@@ -29,10 +29,10 @@ def get_today_schedule(
 
     if class_id is not None:
         query = query.filter(TimetableEntry.class_id == class_id)
-    elif faculty_id is not None:
-        # When faculty has no class_id filter, show all classes in institution (is_mine highlights theirs)
-        pass
-    else:
+    if faculty_id is not None:
+        # Show faculty only their own registered lectures across all classes/semesters
+        query = query.filter(TimetableEntry.faculty_id == faculty_id)
+    elif class_id is None:
         first_cls = (
             db.query(Class)
             .filter(Class.institution_id == institution_id)
@@ -86,6 +86,8 @@ def get_today_schedule(
             "institution_id": institution_id,
             "class_id": entry.class_id,
             "class_name": entry.class_obj.name if entry.class_obj else "",
+            "class_code": entry.class_obj.code if entry.class_obj else "",
+            "semester": entry.class_obj.semester if entry.class_obj else "",
             "timetable_id": entry.id,
             "date": lecture.date.isoformat(),
             "scheduled_start": lecture.scheduled_start.strftime("%H:%M"),

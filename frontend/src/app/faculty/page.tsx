@@ -50,6 +50,7 @@ export default function FacultyPortalPage() {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [tab, setTab] = useState<FacultyTab>("schedule");
   const [selectedDate, setSelectedDate] = useState<string>(() => getIstDateISO());
+  const [classFilter, setClassFilter] = useState<string>("");
   const [lectures, setLectures] = useState<any[]>([]);
   const [classes, setClasses] = useState<any[]>([]);
   const [subjects, setSubjects] = useState<any[]>([]);
@@ -429,11 +430,14 @@ export default function FacultyPortalPage() {
     setConfirmReset(null);
   };
 
+  const visibleLectures = classFilter
+    ? lectures.filter((l) => String(l.class_id) === classFilter)
+    : lectures;
   const activeCount = lectures.filter((l) => l.session_status === "ACTIVE").length;
   const confirmedCount = lectures.filter((l) => l.status === "CONFIRMED" || l.status === "ACTIVE").length;
 
   const navItems: NavItem[] = [
-    { id: "schedule", label: "Today's Lectures", icon: Calendar, badge: lectures.length || undefined },
+    { id: "schedule", label: "My Lectures", icon: Calendar, badge: lectures.length || undefined },
     { id: "live", label: "Live QR Session", icon: QrCode, badge: activeCount || undefined },
     { id: "exports", label: "Reports & Exports", icon: FileSpreadsheet },
   ];
@@ -463,6 +467,21 @@ export default function FacultyPortalPage() {
             </h1>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            {classes.length > 1 && (
+              <select
+                aria-label="Filter lectures by class"
+                value={classFilter}
+                onChange={(e) => setClassFilter(e.target.value)}
+                className={`${fieldSelectClass} !w-auto !py-1.5 !text-xs`}
+              >
+                <option value="">All My Classes</option>
+                {classes.map((c: any) => (
+                  <option key={c.id} value={String(c.id)}>
+                    Sem {c.semester} · {c.name} ({c.code})
+                  </option>
+                ))}
+              </select>
+            )}
             <input
               type="date"
               aria-label="Select schedule date"
@@ -679,23 +698,36 @@ export default function FacultyPortalPage() {
                 <Skeleton className="h-40" />
                 <Skeleton className="h-40" />
               </div>
-            ) : lectures.length === 0 ? (
+            ) : visibleLectures.length === 0 ? (
               <Card>
                 <EmptyState
                   icon={Calendar}
                   title={`No lectures scheduled on ${selectedDate}`}
-                  description="Select another date above to view timetable entries."
+                  description={
+                    classFilter
+                      ? "No lectures assigned to you for this class on the selected date. Try switching to All My Classes."
+                      : "Select another date above to view your assigned timetable entries."
+                  }
                 />
               </Card>
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {lectures.map((lec: any) => (
+                {visibleLectures.map((lec: any) => (
                   <Card key={lec.id} className="p-5 flex flex-col justify-between gap-4">
                     <div className="space-y-1.5">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs font-mono text-[#4F46E5] font-medium">
-                          {lec.subject_code}
-                        </span>
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="text-xs font-mono text-[#4F46E5] font-medium">
+                            {lec.subject_code}
+                          </span>
+                          {lec.class_name && (
+                            <Badge tone="neutral">
+                              {lec.semester ? `Sem ${lec.semester} · ` : ""}
+                              {lec.class_name}
+                              {lec.class_code && lec.class_code !== lec.class_name ? ` (${lec.class_code})` : ""}
+                            </Badge>
+                          )}
+                        </div>
                         <Badge
                           tone={
                             lec.status === "ACTIVE"
