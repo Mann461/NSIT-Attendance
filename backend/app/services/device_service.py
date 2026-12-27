@@ -197,8 +197,9 @@ def get_student_device_status(
     if cookie_token and cookie_token == active_dev.device_token:
         if active_dev.device_secret_hash and cookie_secret:
             is_trusted = verify_device_secret(cookie_secret, active_dev.device_secret_hash)
-        elif not active_dev.device_secret_hash:
-            is_trusted = True
+        else:
+            # Fail closed when cryptographic secret is missing on an active device
+            is_trusted = False
 
     masked_token = (
         active_dev.device_token[:8] + "..." + active_dev.device_token[-4:]

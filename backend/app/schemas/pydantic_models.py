@@ -90,6 +90,7 @@ class UserResponse(BaseModel):
     role: str
     is_platform_admin: bool = False
     email_verified: bool = True
+    must_change_password: bool = False
     active_institution: Optional[InstitutionSummary] = None
     active_role: Optional[str] = None
     memberships: List[MembershipSummary] = []
@@ -104,10 +105,25 @@ class TokenResponse(BaseModel):
     refresh_token: Optional[str] = None
     token_type: str = "bearer"
     requires_institution_selection: bool = False
+    must_change_password: bool = False
     active_institution: Optional[InstitutionSummary] = None
     active_role: Optional[str] = None
     memberships: List[MembershipSummary] = []
     user: UserResponse
+
+
+class ChangePasswordRequest(BaseModel):
+    current_password: str
+    new_password: str = Field(..., min_length=8, max_length=128)
+
+
+class ForgotPasswordRequest(BaseModel):
+    email: ValidatedEmail
+
+
+class ResetPasswordRequest(BaseModel):
+    token: str = Field(..., min_length=10)
+    new_password: str = Field(..., min_length=8, max_length=128)
 
 
 # --- Institution & Onboarding Schemas ---
@@ -152,6 +168,8 @@ class ManualAccountCreateRequest(BaseModel):
     email: ValidatedEmail
     full_name: str = Field(..., min_length=2, max_length=255)
     role: str  # INSTITUTION_ADMIN | FACULTY | STUDENT
+    # Optional mode: "invite" (backward-compatible default) or "direct" (creates account + temp password)
+    onboarding_mode: Optional[str] = "invite"
     # Student fields
     enrollment_no: Optional[str] = None
     roll_no: Optional[str] = None
@@ -162,6 +180,24 @@ class ManualAccountCreateRequest(BaseModel):
     employee_code: Optional[str] = None
     department: Optional[str] = None
     abbreviation: Optional[str] = None
+
+
+class StudentUpdateRequest(BaseModel):
+    full_name: Optional[str] = Field(default=None, min_length=2, max_length=255)
+    enrollment_no: Optional[str] = None
+    roll_no: Optional[str] = None
+    class_id: Optional[int] = None
+    semester: Optional[str] = None
+    branch: Optional[str] = None
+    is_active: Optional[bool] = None
+
+
+class FacultyUpdateRequest(BaseModel):
+    full_name: Optional[str] = Field(default=None, min_length=2, max_length=255)
+    employee_code: Optional[str] = None
+    department: Optional[str] = None
+    abbreviation: Optional[str] = None
+    is_active: Optional[bool] = None
 
 
 class InviteAcceptRequest(BaseModel):
@@ -284,6 +320,15 @@ class DeviceResetResponse(BaseModel):
     student_id: int
     revoked_count: int
     reset_at: str
+
+
+class DeviceReplacementRequestCreate(BaseModel):
+    reason: str = Field(..., min_length=5, max_length=500)
+
+
+class DeviceReplacementRequestReview(BaseModel):
+    decision: str  # APPROVE | REJECT
+    review_note: Optional[str] = Field(default=None, max_length=500)
 
 
 # --- Attendance Session & Record Schemas ---

@@ -65,6 +65,14 @@ def get_current_user_payload(request: Request, db: Session = Depends(get_db)) ->
     return user, payload
 
 
+def _enforce_password_changed(user: User) -> None:
+    if getattr(user, "must_change_password", False):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="PASSWORD_CHANGE_REQUIRED: You must change your temporary password before accessing this resource.",
+        )
+
+
 def get_current_user(
     user_and_payload: tuple[User, dict] = Depends(get_current_user_payload),
 ) -> User:
@@ -74,6 +82,7 @@ def get_current_user(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Institution selection required before accessing resources",
         )
+    _enforce_password_changed(user)
     return user
 
 
@@ -87,6 +96,7 @@ def require_platform_admin(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Full authenticated session required",
         )
+    _enforce_password_changed(user)
     if not getattr(user, "is_platform_admin", False):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -107,6 +117,7 @@ def get_active_institution(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Please select an active institution to continue",
         )
+    _enforce_password_changed(user)
 
     token_inst_id = payload.get("institution_id")
     header_inst_id = request.headers.get("X-Institution-Id")

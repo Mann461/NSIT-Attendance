@@ -7,6 +7,7 @@ import openpyxl
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 from openpyxl.utils import get_column_letter
 
+from app.auth.security import sanitize_csv_cell
 from app.database import current_ist_date
 from app.models.schema import (
     Institution, InstitutionMembership, MembershipRole, MembershipStatus,
@@ -298,6 +299,7 @@ def get_admin_dashboard_summary(
                 "enrollment_no": st.enrollment_no,
                 "name": st.user.full_name,
                 "overall_percentage": pct,
+                "percentage": pct,
             })
 
     avg_class_pct = round(total_class_pct / len(students), 2) if students else 0.0
@@ -483,8 +485,8 @@ def generate_excel_attendance_sheet(
     current_row = 5
     for idx, student in enumerate(students, start=1):
         ws.cell(row=current_row, column=1, value=idx).alignment = align_center
-        ws.cell(row=current_row, column=2, value=student.enrollment_no).alignment = align_center
-        ws.cell(row=current_row, column=3, value=student.user.full_name).alignment = align_left
+        ws.cell(row=current_row, column=2, value=sanitize_csv_cell(student.enrollment_no)).alignment = align_center
+        ws.cell(row=current_row, column=3, value=sanitize_csv_cell(student.user.full_name)).alignment = align_left
 
         present_count = 0
         total_conducted = len(conducted_lectures)
@@ -591,7 +593,7 @@ def generate_csv_attendance_sheet(
 
     rows = []
     for idx, student in enumerate(students, start=1):
-        row = [idx, student.enrollment_no, student.user.full_name]
+        row = [idx, sanitize_csv_cell(student.enrollment_no), sanitize_csv_cell(student.user.full_name)]
         present_count = 0
         total_conducted = len(conducted_lectures)
 

@@ -15,7 +15,7 @@ from app.models.schema import (
     TimetableEntry, InstitutionMembership, MembershipStatus, InstitutionInvite,
     InviteStatus, User, AuditLog,
 )
-from app.services.onboarding_service import create_institution_invite
+from app.services.onboarding_service import create_institution_invite, create_direct_account
 
 DAY_NAME_MAP = {
     "0": 0, "mon": 0, "monday": 0,
@@ -382,6 +382,7 @@ def execute_bulk_import_job(
     file_bytes: bytes,
     filename: str,
     column_mapping: Optional[Dict[str, str]] = None,
+    onboarding_mode: str = "invite",
 ) -> BulkImportJob:
     set_tenant_context(db, institution_id, is_platform_admin=False)
     job = db.query(BulkImportJob).filter(
@@ -401,6 +402,8 @@ def execute_bulk_import_job(
     skipped_count = 0
     row_errors = list(preview["errors"])
     generated_invites: List[Dict[str, Any]] = []
+    generated_credentials: List[Dict[str, Any]] = []
+    mode = (onboarding_mode or "invite").strip().lower()
     itype = preview["import_type"]
 
     subject_cache: Dict[str, Subject] = {}
@@ -457,24 +460,47 @@ def execute_bulk_import_job(
             success_count += 1
         else:
             try:
-                inv = create_institution_invite(
-                    db=db,
-                    institution_id=institution_id,
-                    email=item["email"],
-                    role=itype,
-                    invited_by_user_id=uploaded_by_user_id,
-                    full_name=item["full_name"],
-                    metadata=item["metadata"],
-                    bypass_rate_limit=True,
-                )
-                generated_invites.append({
-                    "email": inv["email"],
-                    "full_name": inv.get("full_name"),
-                    "role": inv["role"],
-                    "invite_token": inv["invite_token"],
-                    "expires_at": inv["expires_at"],
-                })
-                success_count += 1
+                if mode == "direct":
+                    acct = create_direct_account(
+                        db=db,
+                        institution_id=institution_id,
+                        email=item["email"],
+                        full_name=item["full_name"],
+                        role=itype,
+                        created_by_user_id=uploaded_by_user_id,
+                        metadata=item["metadata"],
+                    )
+                    generated_credentials.append({
+                        "user_id": acct["user_id"],
+                        "email": acct["email"],
+                        "full_name": acct["full_name"],
+                        "role": acct["role"],
+                        "enrollment_no": item["metadata"].get("enrollment_no"),
+                        "employee_code": item["metadata"].get("employee_code"),
+                        "is_new_account": acct["is_new_account"],
+                        "must_change_password": acct["must_change_password"],
+                        "temporary_password": acct["temporary_password"],
+                    })
+                    success_count += 1
+                else:
+                    inv = create_institution_invite(
+                        db=db,
+                        institution_id=institution_id,
+                        email=item["email"],
+                        role=itype,
+                        invited_by_user_id=uploaded_by_user_id,
+                        full_name=item["full_name"],
+                        metadata=item["metadata"],
+                        bypass_rate_limit=True,
+                    )
+                    generated_invites.append({
+                        "email": inv["email"],
+                        "full_name": inv.get("full_name"),
+                        "role": inv["role"],
+                        "invite_token": inv["invite_token"],
+                        "expires_at": inv["expires_at"],
+                    })
+                    success_count += 1
             except HTTPException as exc:
                 skipped_count += 1
                 row_errors.append({
@@ -491,7 +517,7 @@ def execute_bulk_import_job(
     job.errors_json = json.dumps(row_errors)
     job.completed_at = utc_now()
 
-    action_word = "imported" if itype == "TIMETABLE" else "invited"
+    action_word = "imported" if itype == "TIMETABLE" else ("created" if mode == "direct" else "invited")
     db.add(AuditLog(
         institution_id=institution_id,
         user_id=uploaded_by_user_id,
@@ -503,6 +529,7 @@ def execute_bulk_import_job(
     db.commit()
     db.refresh(job)
     job._generated_invites = generated_invites
+    job._generated_credentials = generated_credentials
     return job
 
 
@@ -514,12 +541,14 @@ def run_bulk_import_background(
     file_bytes: bytes,
     filename: str,
     column_mapping: Optional[Dict[str, str]] = None,
+    onboarding_mode: str = "invite",
 ):
     db = SessionLocal()
     try:
         execute_bulk_import_job(
             db, job_id, institution_id, uploaded_by_user_id,
             import_type, file_bytes, filename, column_mapping,
+            onboarding_mode=onboarding_mode,
         )
     except Exception as exc:
         job = db.query(BulkImportJob).filter(BulkImportJob.id == job_id).first()

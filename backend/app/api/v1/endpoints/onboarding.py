@@ -19,12 +19,25 @@ from app.schemas.pydantic_models import (
     MembershipRoleUpdateRequest,
 )
 from app.services.onboarding_service import (
-    create_institution_invite, verify_invite_token, accept_invite_token,
+    create_institution_invite, create_direct_account, admin_reset_member_password,
+    verify_invite_token, accept_invite_token,
     suspend_or_reactivate_membership, ALLOWED_INVITE_ROLES,
 )
 from app.services.bulk_import_service import (
     preview_bulk_import, execute_bulk_import_job, run_bulk_import_background,
 )
+
+MAX_UPLOAD_BYTES = 10 * 1024 * 1024  # 10 MB upload guard
+
+
+def _validate_upload(filename: str, content: bytes) -> None:
+    if not content:
+        raise HTTPException(status_code=400, detail="Uploaded file is empty.")
+    if len(content) > MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="File exceeds the 10 MB maximum upload size.")
+    lower = (filename or "").lower()
+    if not (lower.endswith(".csv") or lower.endswith(".xlsx") or lower.endswith(".xls")):
+        raise HTTPException(status_code=400, detail="Unsupported file type. Upload a .csv or .xlsx file.")
 
 router = APIRouter()
 
@@ -224,7 +237,7 @@ def api_accept_invite(
     )
 
 
-# --- Manual Account Creation (Invitation-Backed, Zero Shared Passwords) ---
+# --- Manual Account Creation (Supports both Direct Temp-Password & Invite-Backed) ---
 @router.post("/accounts/manual")
 def api_manual_create_account(
     req: ManualAccountCreateRequest,
@@ -274,6 +287,19 @@ def api_manual_create_account(
             "abbreviation": req.abbreviation,
         }
 
+    mode = (req.onboarding_mode or "invite").strip().lower()
+    if mode == "direct":
+        return create_direct_account(
+            db=db,
+            institution_id=institution.id,
+            email=req.email,
+            full_name=req.full_name,
+            role=role_upper,
+            created_by_user_id=membership.user_id,
+            metadata=metadata,
+            client_ip=request.client.host if request.client else None,
+        )
+
     return create_institution_invite(
         db=db,
         institution_id=institution.id,
@@ -282,6 +308,36 @@ def api_manual_create_account(
         invited_by_user_id=membership.user_id,
         full_name=req.full_name,
         metadata=metadata,
+        client_ip=request.client.host if request.client else None,
+    )
+
+
+@router.post("/accounts/direct")
+def api_direct_create_account(
+    req: ManualAccountCreateRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+    institution: Institution = Depends(get_active_institution),
+    membership: InstitutionMembership = Depends(require_institution_admin),
+):
+    """Creates an active user account immediately with a unique temporary password."""
+    req.onboarding_mode = "direct"
+    return api_manual_create_account(req, request, db, institution, membership)
+
+
+@router.post("/members/{membership_id}/reset-password")
+def api_admin_reset_member_password(
+    membership_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    institution: Institution = Depends(get_active_institution),
+    membership: InstitutionMembership = Depends(require_institution_admin),
+):
+    return admin_reset_member_password(
+        db=db,
+        institution_id=institution.id,
+        membership_id=membership_id,
+        actor_user_id=membership.user_id,
         client_ip=request.client.host if request.client else None,
     )
 
@@ -315,6 +371,8 @@ def api_list_members(
                 "full_name": m.user.full_name,
                 "role": m.role,
                 "status": m.status,
+                "must_change_password": bool(getattr(m.user, "must_change_password", False)),
+                "is_active": bool(m.user.is_active),
                 "joined_at": m.joined_at.isoformat() if m.joined_at else None,
             }
             for m in rows
@@ -406,6 +464,7 @@ async def api_bulk_preview(
     membership: InstitutionMembership = Depends(require_institution_admin),
 ):
     content = await file.read()
+    _validate_upload(file.filename or "upload.csv", content)
     mapping_dict = None
     if column_mapping:
         try:
@@ -428,12 +487,14 @@ async def api_bulk_commit(
     file: UploadFile = File(...),
     import_type: str = Form("STUDENT"),
     column_mapping: Optional[str] = Form(None),
+    onboarding_mode: str = Form("invite"),
     async_mode: bool = Form(False),
     db: Session = Depends(get_db),
     institution: Institution = Depends(get_active_institution),
     membership: InstitutionMembership = Depends(require_institution_admin),
 ):
     content = await file.read()
+    _validate_upload(file.filename or "upload.csv", content)
     mapping_dict = None
     if column_mapping:
         try:
@@ -483,23 +544,25 @@ async def api_bulk_commit(
     db.refresh(job)
 
     if async_mode or preview["total_rows"] > 100:
-        background_tasks.add_task(
-            run_bulk_import_background,
-            job.id,
-            institution.id,
-            membership.user_id,
-            preview["import_type"],
-            content,
-            preview["filename"],
-            mapping_dict,
-        )
-        return {
-            "job_id": job.id,
-            "idempotent_replay": False,
-            "status": job.status,
-            "total_rows": job.total_rows,
-            "background": True,
-        }
+        if onboarding_mode.strip().lower() != "direct":
+            background_tasks.add_task(
+                run_bulk_import_background,
+                job.id,
+                institution.id,
+                membership.user_id,
+                preview["import_type"],
+                content,
+                preview["filename"],
+                mapping_dict,
+                onboarding_mode,
+            )
+            return {
+                "job_id": job.id,
+                "idempotent_replay": False,
+                "status": job.status,
+                "total_rows": job.total_rows,
+                "background": True,
+            }
 
     completed = execute_bulk_import_job(
         db=db,
@@ -510,6 +573,7 @@ async def api_bulk_commit(
         file_bytes=content,
         filename=preview["filename"],
         column_mapping=mapping_dict,
+        onboarding_mode=onboarding_mode,
     )
     return {
         "job_id": completed.id,
@@ -521,6 +585,7 @@ async def api_bulk_commit(
         "error_count": completed.error_count,
         "errors": json.loads(completed.errors_json or "[]"),
         "generated_invites": getattr(completed, "_generated_invites", []),
+        "generated_credentials": getattr(completed, "_generated_credentials", []),
     }
 
 

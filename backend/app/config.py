@@ -64,6 +64,7 @@ class Settings:
     REDIS_URL: str = ""
     ENVIRONMENT: str = "development"
     COOKIE_SECURE: bool = False
+    COOKIE_SAMESITE: str = "lax"
     CORS_ORIGINS: list = []
 
     def __init__(self):
@@ -72,6 +73,11 @@ class Settings:
             "COOKIE_SECURE",
             "true" if self.ENVIRONMENT == "production" else "false",
         ).strip().lower() == "true"
+        default_samesite = "none" if (self.ENVIRONMENT == "production" and self.COOKIE_SECURE) else "lax"
+        raw_samesite = os.getenv("COOKIE_SAMESITE", default_samesite).strip().lower()
+        self.COOKIE_SAMESITE = raw_samesite if raw_samesite in ("lax", "strict", "none") else "lax"
+        if self.COOKIE_SAMESITE == "none" and not self.COOKIE_SECURE:
+            self.COOKIE_SAMESITE = "lax"
 
         secret = os.getenv("SECRET_KEY", "").strip()
         if not secret:

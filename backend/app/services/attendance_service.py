@@ -657,6 +657,11 @@ async def mark_student_attendance(
                 status_code=403,
                 detail="Device authentication failed: Invalid device credential. Attendance rejected.",
             )
+    else:
+        raise HTTPException(
+            status_code=403,
+            detail="Device credential incomplete. Please request a device reset from faculty and re-register this phone.",
+        )
 
     student_device.last_used_at = now
     device = student_device

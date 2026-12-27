@@ -7,17 +7,19 @@ from sqlalchemy.orm import Session
 from app.config import settings
 from app.database import get_db, utc_now, set_tenant_context, clear_tenant_context
 from app.models.schema import (
-    User, Student, Faculty, Device, UserSession, AuditLog,
+    User, Student, Faculty, Device, UserSession, AuditLog, PasswordResetToken,
     Institution, InstitutionStatus, InstitutionMembership, MembershipRole, MembershipStatus,
 )
 from app.schemas.pydantic_models import (
     LoginRequest, SelectInstitutionRequest, RefreshTokenRequest,
     TokenResponse, UserResponse, InstitutionSummary, MembershipSummary,
     StudentResponse, FacultyResponse,
+    ChangePasswordRequest, ForgotPasswordRequest, ResetPasswordRequest,
 )
 from app.auth.security import (
     verify_and_check_rehash, hash_password, create_access_token,
     decode_access_token, generate_refresh_token, hash_token,
+    generate_password_reset_token, validate_password_policy,
 )
 from app.auth.deps import (
     get_current_user,
@@ -127,6 +129,7 @@ def _build_user_response(
         role=legacy_role,
         is_platform_admin=bool(user.is_platform_admin),
         email_verified=bool(user.email_verified),
+        must_change_password=bool(getattr(user, "must_change_password", False)),
         active_institution=resolved_inst_summary,
         active_role=active_role,
         memberships=serialized_memberships,
@@ -211,7 +214,7 @@ def _issue_session_tokens(
                     max_age=365 * 24 * 3600,
                     httponly=True,
                     secure=settings.COOKIE_SECURE,
-                    samesite="lax",
+                    samesite=settings.COOKIE_SAMESITE,
                 )
 
     response.set_cookie(
@@ -220,7 +223,7 @@ def _issue_session_tokens(
         max_age=settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60,
         httponly=True,
         secure=settings.COOKIE_SECURE,
-        samesite="lax",
+        samesite=settings.COOKIE_SAMESITE,
     )
     response.set_cookie(
         key="smartattend_refresh",
@@ -228,7 +231,7 @@ def _issue_session_tokens(
         max_age=settings.REFRESH_TOKEN_EXPIRE_DAYS * 24 * 3600,
         httponly=True,
         secure=settings.COOKIE_SECURE,
-        samesite="lax",
+        samesite=settings.COOKIE_SAMESITE,
     )
 
     return {
@@ -236,6 +239,7 @@ def _issue_session_tokens(
         "refresh_token": refresh_raw,
         "token_type": "bearer",
         "requires_institution_selection": False,
+        "must_change_password": bool(getattr(user, "must_change_password", False)),
         "active_institution": active_inst_summary,
         "active_role": active_role,
         "memberships": memberships_payload,
@@ -551,6 +555,190 @@ def logout(
                 except Exception:
                     db.rollback()
 
-    response.delete_cookie("smartattend_session")
-    response.delete_cookie("smartattend_refresh")
+    response.delete_cookie("smartattend_session", samesite=settings.COOKIE_SAMESITE, secure=settings.COOKIE_SECURE)
+    response.delete_cookie("smartattend_refresh", samesite=settings.COOKIE_SAMESITE, secure=settings.COOKIE_SECURE)
     return {"message": "Successfully logged out"}
+
+
+@router.post("/change-password", response_model=TokenResponse)
+def change_password(
+    req: ChangePasswordRequest,
+    response: Response,
+    request: Request,
+    user_and_payload: tuple[User, dict] = Depends(get_current_user_payload),
+    db: Session = Depends(get_db),
+):
+    """
+    Changes the authenticated user's password, clears the mandatory first-login flag,
+    revokes all prior sessions, and returns a fresh session token.
+    Never logs plaintext passwords.
+    """
+    user, payload = user_and_payload
+
+    is_valid, _ = verify_and_check_rehash(req.current_password, user.password_hash)
+    if not is_valid:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Current password is incorrect.",
+        )
+
+    if req.current_password == req.new_password:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="New password must be different from your current/temporary password.",
+        )
+
+    policy_err = validate_password_policy(req.new_password)
+    if policy_err:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=policy_err)
+
+    now = utc_now()
+    user.password_hash = hash_password(req.new_password)
+    user.must_change_password = False
+    user.password_changed_at = now
+
+    # Revoke all existing sessions for this user to invalidate stale temporary-password logins
+    db.query(UserSession).filter(
+        UserSession.user_id == user.id,
+        UserSession.revoked_at.is_(None),
+    ).update({UserSession.revoked_at: now}, synchronize_session=False)
+
+    inst_id_raw = payload.get("institution_id")
+    db.add(AuditLog(
+        institution_id=int(inst_id_raw) if inst_id_raw is not None else None,
+        user_id=user.id,
+        action="PASSWORD_CHANGED",
+        entity="User",
+        entity_id=str(user.id),
+        details="User updated account password and cleared mandatory change flag.",
+        ip_address=request.client.host if request.client else None,
+    ))
+    db.commit()
+    db.refresh(user)
+
+    set_tenant_context(db, None, is_platform_admin=True, local=False)
+    memberships = _get_user_active_memberships(db, user.id)
+    memberships_payload = _serialize_memberships(memberships)
+
+    active_inst = None
+    active_role = "PLATFORM_ADMIN" if user.is_platform_admin else None
+    if inst_id_raw is not None:
+        m = next((m for m in memberships if m.institution_id == int(inst_id_raw)), None)
+        if m:
+            active_inst = m.institution
+            active_role = m.role
+    elif memberships:
+        active_inst = memberships[0].institution
+        active_role = memberships[0].role
+
+    if not active_role:
+        raise HTTPException(status_code=403, detail="No active role available for session reissue.")
+
+    return _issue_session_tokens(db, user, active_inst, active_role, response, request, memberships_payload)
+
+
+@router.post("/forgot-password")
+def forgot_password(
+    req: ForgotPasswordRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    """
+    Initiates a password reset flow without revealing whether the account exists
+    (prevents account enumeration). Stores only SHA-256 hash of single-use token.
+    """
+    clean_email = req.email.strip().lower()
+    client_ip = request.client.host if request.client else "unknown"
+
+    allowed, retry_after = auth_rate_limiter.is_allowed(
+        f"forgot_ip:{client_ip}",
+        20,
+        300.0,
+    )
+    if not allowed:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=f"Too many password reset requests. Retry after {retry_after} seconds.",
+        )
+
+    user = db.query(User).filter(User.email == clean_email, User.is_active == True).first()
+    if user:
+        now = utc_now()
+        # Invalidate any prior unused reset tokens for this user
+        db.query(PasswordResetToken).filter(
+            PasswordResetToken.user_id == user.id,
+            PasswordResetToken.used_at.is_(None),
+        ).update({PasswordResetToken.used_at: now}, synchronize_session=False)
+
+        raw_token = generate_password_reset_token()
+        db.add(PasswordResetToken(
+            user_id=user.id,
+            token_hash=hash_token(raw_token),
+            expires_at=now + datetime.timedelta(hours=1),
+            ip_address=client_ip,
+        ))
+        db.add(AuditLog(
+            institution_id=None,
+            user_id=user.id,
+            action="PASSWORD_RESET_REQUESTED",
+            entity="User",
+            entity_id=str(user.id),
+            details="Password reset token generated (delivery via configured mail provider or admin reset).",
+            ip_address=client_ip,
+        ))
+        db.commit()
+
+    # Always return generic message to prevent account enumeration
+    return {
+        "message": (
+            "If an active account exists for that email address, a password reset link has been prepared. "
+            "If your institution has not enabled outbound email, ask your Institution Administrator to issue a temporary password reset."
+        )
+    }
+
+
+@router.post("/reset-password")
+def reset_password(
+    req: ResetPasswordRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    """Completes password reset using a valid, unexpired, single-use hashed token."""
+    policy_err = validate_password_policy(req.new_password)
+    if policy_err:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=policy_err)
+
+    tok_hash = hash_token(req.token.strip())
+    rec = db.query(PasswordResetToken).filter(PasswordResetToken.token_hash == tok_hash).first()
+    now = utc_now()
+    if not rec or rec.used_at is not None or rec.expires_at <= now:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid or expired password reset token.",
+        )
+
+    user = db.query(User).filter(User.id == rec.user_id, User.is_active == True).first()
+    if not user:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Account not found or inactive.")
+
+    user.password_hash = hash_password(req.new_password)
+    user.must_change_password = False
+    user.password_changed_at = now
+    rec.used_at = now
+
+    db.query(UserSession).filter(
+        UserSession.user_id == user.id,
+        UserSession.revoked_at.is_(None),
+    ).update({UserSession.revoked_at: now}, synchronize_session=False)
+
+    db.add(AuditLog(
+        institution_id=None,
+        user_id=user.id,
+        action="PASSWORD_RESET_COMPLETED",
+        entity="User",
+        entity_id=str(user.id),
+        details="User reset password via single-use reset token.",
+        ip_address=request.client.host if request.client else None,
+    ))
+    db.commit()
+    return {"message": "Password updated successfully. You may now sign in with your new password."}

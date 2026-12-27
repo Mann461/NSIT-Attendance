@@ -152,6 +152,8 @@ class User(Base):
     is_platform_admin = Column(Boolean, nullable=False, default=False)
     email_verified = Column(Boolean, nullable=False, default=True)
     is_active = Column(Boolean, nullable=False, default=True)
+    must_change_password = Column(Boolean, nullable=False, default=False)
+    password_changed_at = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=utc_now, nullable=False)
 
     memberships = relationship(
@@ -515,6 +517,38 @@ class Device(Base):
         ),
         Index("ix_devices_inst_student_status", "institution_id", "student_id", "status"),
     )
+
+
+class PasswordResetToken(Base):
+    __tablename__ = "password_reset_tokens"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    token_hash = Column(String(128), unique=True, nullable=False, index=True)
+    expires_at = Column(DateTime, nullable=False)
+    used_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=utc_now, nullable=False)
+    ip_address = Column(String(64), nullable=True)
+
+    user = relationship("User")
+
+
+class DeviceReplacementRequest(Base):
+    __tablename__ = "device_replacement_requests"
+
+    id = Column(Integer, primary_key=True, index=True)
+    institution_id = Column(Integer, ForeignKey("institutions.id", ondelete="CASCADE"), nullable=False, index=True)
+    student_id = Column(Integer, ForeignKey("students.id", ondelete="CASCADE"), nullable=False, index=True)
+    reason = Column(String(500), nullable=False)
+    status = Column(String(32), nullable=False, default="PENDING", index=True)  # PENDING | APPROVED | REJECTED
+    reviewed_by_user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+    review_note = Column(String(500), nullable=True)
+    created_at = Column(DateTime, default=utc_now, nullable=False)
+    reviewed_at = Column(DateTime, nullable=True)
+
+    institution = relationship("Institution")
+    student = relationship("Student")
+    reviewed_by_user = relationship("User", foreign_keys=[reviewed_by_user_id])
 
 
 class DeviceResetLog(Base):

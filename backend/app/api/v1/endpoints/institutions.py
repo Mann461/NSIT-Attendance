@@ -1,16 +1,19 @@
 import datetime
+import re
 from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy import or_
 from sqlalchemy.orm import Session, joinedload
 
 from app.database import get_db, set_tenant_context
 from app.models.schema import (
     Institution, InstitutionStatus, InstitutionMembership,
-    Class, Subject, TimetableEntry, Student, Faculty, AuditLog,
+    Class, Subject, TimetableEntry, Student, Faculty, Device, DeviceStatus, User, AuditLog,
 )
 from app.schemas.pydantic_models import (
     InstitutionRegisterRequest, InstitutionSettingsUpdateRequest,
     ClassCreateRequest, SubjectCreateRequest, TimetableCreateRequest,
+    StudentUpdateRequest, FacultyUpdateRequest,
 )
 from app.auth.deps import (
     get_active_institution, get_current_membership,
@@ -111,7 +114,7 @@ def api_update_institution_settings(
         raise HTTPException(status_code=404, detail="Institution settings not initialized.")
 
     for field in (
-        "academic_year", "timezone", "primary_color", "accent_color",
+        "academic_year", "timezone",
         "min_attendance_threshold", "default_session_duration_minutes",
         "require_presence_code", "allow_faculty_device_reset",
     ):
@@ -119,8 +122,24 @@ def api_update_institution_settings(
         if val is not None:
             setattr(s, field, val)
 
+    hex_re = re.compile(r"^#[0-9A-Fa-f]{6}$")
+    for color_field in ("primary_color", "accent_color"):
+        val = getattr(req, color_field)
+        if val is not None:
+            cleaned = val.strip()
+            if not hex_re.match(cleaned):
+                raise HTTPException(status_code=400, detail=f"{color_field} must be a valid 6-digit hex color (e.g. #4F46E5).")
+            setattr(s, color_field, cleaned)
+
     if req.logo_url is not None:
-        institution.logo_url = req.logo_url
+        cleaned_url = req.logo_url.strip()
+        if cleaned_url and not (
+            cleaned_url.startswith("https://")
+            or cleaned_url.startswith("http://")
+            or cleaned_url.startswith("/")
+        ):
+            raise HTTPException(status_code=400, detail="logo_url must start with https://, http://, or /.")
+        institution.logo_url = cleaned_url or None
 
     db.add(AuditLog(
         institution_id=institution.id,
@@ -234,23 +253,44 @@ def api_create_subject(
 
 @router.get("/current/faculty")
 def api_list_faculty(
+    search: Optional[str] = Query(None),
     db: Session = Depends(get_db),
     institution: Institution = Depends(get_active_institution),
     membership: InstitutionMembership = Depends(require_faculty),
 ):
-    rows = (
+    q = (
         db.query(Faculty)
         .options(joinedload(Faculty.user))
+        .join(User, Faculty.user_id == User.id)
         .filter(Faculty.institution_id == institution.id)
-        .order_by(Faculty.id.asc())
-        .all()
     )
+    if search and search.strip():
+        like = f"%{search.strip()}%"
+        q = q.filter(
+            or_(
+                User.full_name.ilike(like),
+                User.email.ilike(like),
+                Faculty.employee_code.ilike(like),
+                Faculty.department.ilike(like),
+            )
+        )
+    rows = q.order_by(Faculty.id.asc()).all()
+    memberships = {
+        m.user_id: m
+        for m in db.query(InstitutionMembership).filter(
+            InstitutionMembership.institution_id == institution.id,
+        ).all()
+    }
     return [
         {
             "id": f.id,
             "user_id": f.user_id,
+            "membership_id": memberships[f.user_id].id if f.user_id in memberships else None,
+            "membership_status": memberships[f.user_id].status if f.user_id in memberships else "ACTIVE",
             "full_name": f.user.full_name,
             "email": f.user.email,
+            "is_active": bool(f.user.is_active),
+            "must_change_password": bool(getattr(f.user, "must_change_password", False)),
             "employee_code": f.employee_code,
             "department": f.department,
             "abbreviation": f.abbreviation,
@@ -259,9 +299,53 @@ def api_list_faculty(
     ]
 
 
+@router.patch("/current/faculty/{faculty_id}")
+def api_update_faculty(
+    faculty_id: int,
+    req: FacultyUpdateRequest,
+    db: Session = Depends(get_db),
+    institution: Institution = Depends(get_active_institution),
+    membership: InstitutionMembership = Depends(require_institution_admin),
+):
+    fac = db.query(Faculty).options(joinedload(Faculty.user)).filter(
+        Faculty.id == faculty_id,
+        Faculty.institution_id == institution.id,
+    ).first()
+    if not fac:
+        raise HTTPException(status_code=404, detail="Faculty profile not found.")
+    if req.employee_code and req.employee_code.strip() != fac.employee_code:
+        dup = db.query(Faculty).filter(
+            Faculty.institution_id == institution.id,
+            Faculty.employee_code == req.employee_code.strip(),
+            Faculty.id != fac.id,
+        ).first()
+        if dup:
+            raise HTTPException(status_code=409, detail="Employee code already exists in this institution.")
+        fac.employee_code = req.employee_code.strip()
+    if req.full_name is not None:
+        fac.user.full_name = req.full_name.strip()
+    if req.department is not None:
+        fac.department = req.department.strip()
+    if req.abbreviation is not None:
+        fac.abbreviation = req.abbreviation.strip() or None
+    if req.is_active is not None:
+        fac.user.is_active = bool(req.is_active)
+    db.add(AuditLog(
+        institution_id=institution.id,
+        user_id=membership.user_id,
+        action="FACULTY_UPDATED",
+        entity="Faculty",
+        entity_id=str(fac.id),
+        details=f"Updated faculty profile {fac.employee_code}",
+    ))
+    db.commit()
+    return {"id": fac.id, "message": "Faculty profile updated."}
+
+
 @router.get("/current/students")
 def api_list_students(
     class_id: Optional[int] = Query(None),
+    search: Optional[str] = Query(None),
     limit: int = Query(100, ge=1, le=500),
     offset: int = Query(0, ge=0),
     db: Session = Depends(get_db),
@@ -271,29 +355,156 @@ def api_list_students(
     q = (
         db.query(Student)
         .options(joinedload(Student.user))
+        .join(User, Student.user_id == User.id)
         .filter(Student.institution_id == institution.id)
     )
     if class_id is not None:
         q = q.filter(Student.class_id == class_id)
+    if search and search.strip():
+        like = f"%{search.strip()}%"
+        q = q.filter(
+            or_(
+                User.full_name.ilike(like),
+                User.email.ilike(like),
+                Student.enrollment_no.ilike(like),
+                Student.roll_no.ilike(like),
+            )
+        )
     total = q.count()
     rows = q.order_by(Student.roll_no.asc()).offset(offset).limit(limit).all()
+
+    student_ids = [s.id for s in rows]
+    active_devs = {}
+    if student_ids:
+        for d in db.query(Device).filter(
+            Device.institution_id == institution.id,
+            Device.student_id.in_(student_ids),
+            Device.status == DeviceStatus.ACTIVE.value,
+        ).all():
+            active_devs[d.student_id] = d
+
+    memberships = {
+        m.user_id: m
+        for m in db.query(InstitutionMembership).filter(
+            InstitutionMembership.institution_id == institution.id,
+        ).all()
+    }
+    classes_map = {
+        c.id: c.name
+        for c in db.query(Class).filter(Class.institution_id == institution.id).all()
+    }
+
     return {
         "total": total,
         "items": [
             {
                 "id": s.id,
                 "user_id": s.user_id,
+                "membership_id": memberships[s.user_id].id if s.user_id in memberships else None,
+                "membership_status": memberships[s.user_id].status if s.user_id in memberships else "ACTIVE",
                 "full_name": s.user.full_name,
                 "email": s.user.email,
+                "is_active": bool(s.user.is_active),
+                "must_change_password": bool(getattr(s.user, "must_change_password", False)),
                 "enrollment_no": s.enrollment_no,
                 "roll_no": s.roll_no,
                 "class_id": s.class_id,
+                "class_name": classes_map.get(s.class_id, ""),
                 "semester": s.semester,
                 "branch": s.branch,
+                "device_status": "BOUND" if s.id in active_devs else "UNBOUND",
             }
             for s in rows
         ],
     }
+
+
+@router.patch("/current/students/{student_id}")
+def api_update_student(
+    student_id: int,
+    req: StudentUpdateRequest,
+    db: Session = Depends(get_db),
+    institution: Institution = Depends(get_active_institution),
+    membership: InstitutionMembership = Depends(require_institution_admin),
+):
+    stu = db.query(Student).options(joinedload(Student.user)).filter(
+        Student.id == student_id,
+        Student.institution_id == institution.id,
+    ).first()
+    if not stu:
+        raise HTTPException(status_code=404, detail="Student not found.")
+    if req.enrollment_no and req.enrollment_no.strip() != stu.enrollment_no:
+        dup = db.query(Student).filter(
+            Student.institution_id == institution.id,
+            Student.enrollment_no == req.enrollment_no.strip(),
+            Student.id != stu.id,
+        ).first()
+        if dup:
+            raise HTTPException(status_code=409, detail="Enrollment number already exists in this institution.")
+        stu.enrollment_no = req.enrollment_no.strip()
+    if req.class_id is not None:
+        cls = db.query(Class).filter(Class.id == req.class_id, Class.institution_id == institution.id).first()
+        if not cls:
+            raise HTTPException(status_code=404, detail="Class not found in this institution.")
+        stu.class_id = cls.id
+    if req.full_name is not None:
+        stu.user.full_name = req.full_name.strip()
+    if req.roll_no is not None:
+        stu.roll_no = req.roll_no.strip()
+    if req.semester is not None:
+        stu.semester = req.semester.strip()
+    if req.branch is not None:
+        stu.branch = req.branch.strip()
+    if req.is_active is not None:
+        stu.user.is_active = bool(req.is_active)
+    db.add(AuditLog(
+        institution_id=institution.id,
+        user_id=membership.user_id,
+        action="STUDENT_UPDATED",
+        entity="Student",
+        entity_id=str(stu.id),
+        details=f"Updated student profile {stu.enrollment_no}",
+    ))
+    db.commit()
+    return {"id": stu.id, "message": "Student profile updated."}
+
+
+@router.get("/current/timetable")
+def api_list_timetable_entries(
+    class_id: Optional[int] = Query(None),
+    db: Session = Depends(get_db),
+    institution: Institution = Depends(get_active_institution),
+    membership: InstitutionMembership = Depends(require_faculty),
+):
+    q = (
+        db.query(TimetableEntry)
+        .options(
+            joinedload(TimetableEntry.class_obj),
+            joinedload(TimetableEntry.subject),
+            joinedload(TimetableEntry.faculty).joinedload(Faculty.user),
+        )
+        .filter(TimetableEntry.institution_id == institution.id)
+    )
+    if class_id is not None:
+        q = q.filter(TimetableEntry.class_id == class_id)
+    rows = q.order_by(TimetableEntry.day_of_week.asc(), TimetableEntry.start_time.asc()).all()
+    return [
+        {
+            "id": t.id,
+            "class_id": t.class_id,
+            "class_name": t.class_obj.name if t.class_obj else "",
+            "subject_id": t.subject_id,
+            "subject_code": t.subject.code if t.subject else "",
+            "subject_name": t.subject.name if t.subject else "",
+            "faculty_id": t.faculty_id,
+            "faculty_name": t.faculty.user.full_name if t.faculty and t.faculty.user else "",
+            "day_of_week": t.day_of_week,
+            "start_time": t.start_time.strftime("%H:%M"),
+            "end_time": t.end_time.strftime("%H:%M"),
+            "room": t.room,
+        }
+        for t in rows
+    ]
 
 
 @router.post("/current/timetable")

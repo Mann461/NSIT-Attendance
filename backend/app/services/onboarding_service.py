@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from app.database import utc_now, set_tenant_context, clear_tenant_context
 from app.auth.security import (
     generate_invite_token, hash_token, hash_password, verify_password,
+    generate_temp_password, validate_password_policy,
 )
 from app.models.schema import (
     Institution, InstitutionSettings, InstitutionStatus,
@@ -310,10 +311,11 @@ def accept_invite_token(
                 detail="An account already exists for this email. Enter your existing account password to link this institution.",
             )
     else:
-        if not password or len(password) < 8:
+        policy_err = validate_password_policy(password or "")
+        if policy_err:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="A password of at least 8 characters is required to create your account.",
+                detail=policy_err,
             )
         chosen_name = (full_name or invite.full_name or invite.email.split("@")[0]).strip()
         user = User(
@@ -323,6 +325,8 @@ def accept_invite_token(
             role=invite.role,
             email_verified=True,
             is_active=True,
+            must_change_password=False,
+            password_changed_at=now,
         )
         db.add(user)
         db.flush()
@@ -428,6 +432,259 @@ def accept_invite_token(
         "institution_name": inst.name,
         "role": invite.role,
         "email": user.email,
+    }
+
+
+def create_direct_account(
+    db: Session,
+    institution_id: int,
+    email: str,
+    full_name: str,
+    role: str,
+    created_by_user_id: int,
+    metadata: Optional[Dict[str, Any]] = None,
+    client_ip: Optional[str] = None,
+) -> Dict[str, Any]:
+    """
+    Atomically creates an actual User + InstitutionMembership + Student/Faculty profile
+    with a unique cryptographically secure temporary password and must_change_password=True.
+    Never stores plaintext passwords in DB or audit logs; returns the temporary password
+    once to the authorized institution administrator.
+    """
+    clean_role = (role or "").strip().upper()
+    if clean_role not in ALLOWED_INVITE_ROLES:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Invalid role. PLATFORM_ADMIN cannot be granted by institution administrators.",
+        )
+
+    clean_email = email.strip().lower()
+    clean_name = (full_name or clean_email.split("@")[0]).strip()
+    meta = metadata or {}
+
+    existing_user = db.query(User).filter(User.email == clean_email).first()
+    if existing_user:
+        existing_m = db.query(InstitutionMembership).filter(
+            InstitutionMembership.user_id == existing_user.id,
+            InstitutionMembership.institution_id == institution_id,
+        ).first()
+        if existing_m:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"An account with email {clean_email} already belongs to this institution.",
+            )
+
+    # Validate student/faculty uniqueness before creating any records
+    if clean_role == MembershipRole.STUDENT.value:
+        enroll = str(meta.get("enrollment_no") or "").strip()
+        if enroll:
+            dup_enr = db.query(Student).filter(
+                Student.institution_id == institution_id,
+                Student.enrollment_no == enroll,
+            ).first()
+            if dup_enr:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=f"Enrollment number '{enroll}' already exists in this institution.",
+                )
+        cls_id = meta.get("class_id")
+        if cls_id is not None:
+            cls = db.query(Class).filter(
+                Class.id == int(cls_id),
+                Class.institution_id == institution_id,
+            ).first()
+            if not cls:
+                raise HTTPException(status_code=404, detail="Class not found in this institution.")
+        else:
+            first_cls = db.query(Class).filter(Class.institution_id == institution_id).order_by(Class.id.asc()).first()
+            if not first_cls:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Create at least one Class cohort before creating Student accounts.",
+                )
+            cls_id = first_cls.id
+    elif clean_role == MembershipRole.FACULTY.value:
+        emp_code = str(meta.get("employee_code") or "").strip()
+        if emp_code:
+            dup_emp = db.query(Faculty).filter(
+                Faculty.institution_id == institution_id,
+                Faculty.employee_code == emp_code,
+            ).first()
+            if dup_emp:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=f"Employee code '{emp_code}' already exists in this institution.",
+                )
+
+    temp_password: Optional[str] = None
+    is_new_user = existing_user is None
+    now = utc_now()
+
+    try:
+        if is_new_user:
+            temp_password = generate_temp_password(14)
+            user = User(
+                email=clean_email,
+                password_hash=hash_password(temp_password),
+                full_name=clean_name,
+                role=clean_role,
+                email_verified=True,
+                is_active=True,
+                must_change_password=True,
+            )
+            db.add(user)
+            db.flush()
+        else:
+            user = existing_user
+
+        has_any = db.query(InstitutionMembership).filter(InstitutionMembership.user_id == user.id).count() > 0
+        membership = InstitutionMembership(
+            user_id=user.id,
+            institution_id=institution_id,
+            role=clean_role,
+            status=MembershipStatus.ACTIVE.value,
+            is_default=not has_any,
+            invited_by_user_id=created_by_user_id,
+        )
+        db.add(membership)
+        db.flush()
+
+        profile_id = None
+        if clean_role == MembershipRole.STUDENT.value:
+            cls_id = meta.get("class_id")
+            if not cls_id:
+                first_cls = db.query(Class).filter(Class.institution_id == institution_id).order_by(Class.id.asc()).first()
+                cls_id = first_cls.id
+            enroll = str(meta.get("enrollment_no") or f"ENR-{institution_id}-{user.id}").strip()
+            roll = str(meta.get("roll_no") or f"{user.id:03d}").strip()
+            sem = str(meta.get("semester") or "I").strip()
+            branch = str(meta.get("branch") or "General").strip()
+            stu = Student(
+                institution_id=institution_id,
+                user_id=user.id,
+                enrollment_no=enroll,
+                roll_no=roll,
+                class_id=int(cls_id),
+                semester=sem,
+                branch=branch,
+            )
+            db.add(stu)
+            db.flush()
+            profile_id = stu.id
+        elif clean_role == MembershipRole.FACULTY.value:
+            emp_code = str(meta.get("employee_code") or f"FAC-{institution_id}-{user.id}").strip()
+            dept = str(meta.get("department") or "General").strip()
+            abbrev = meta.get("abbreviation") or None
+            fac = Faculty(
+                institution_id=institution_id,
+                user_id=user.id,
+                employee_code=emp_code,
+                department=dept,
+                abbreviation=abbrev,
+            )
+            db.add(fac)
+            db.flush()
+            profile_id = fac.id
+
+        # IMPORTANT: Never include temporary_password in AuditLog details!
+        db.add(AuditLog(
+            institution_id=institution_id,
+            user_id=created_by_user_id,
+            action="ACCOUNT_CREATED_DIRECT",
+            entity="User",
+            entity_id=str(user.id),
+            details=(
+                f"Created {clean_role} account for {clean_email} "
+                f"({'new user with mandatory password change' if is_new_user else 'linked existing global user'})"
+            ),
+            ip_address=client_ip,
+        ))
+        db.commit()
+    except HTTPException:
+        db.rollback()
+        raise
+    except Exception as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Account creation rolled back safely due to error: {type(exc).__name__}",
+        )
+
+    return {
+        "user_id": user.id,
+        "membership_id": membership.id,
+        "profile_id": profile_id,
+        "institution_id": institution_id,
+        "email": clean_email,
+        "full_name": user.full_name,
+        "role": clean_role,
+        "status": "ACTIVE",
+        "is_new_account": is_new_user,
+        "must_change_password": bool(user.must_change_password),
+        "temporary_password": temp_password,
+        "created_at": now.isoformat(),
+    }
+
+
+def admin_reset_member_password(
+    db: Session,
+    institution_id: int,
+    membership_id: int,
+    actor_user_id: int,
+    client_ip: Optional[str] = None,
+) -> Dict[str, Any]:
+    """
+    Issues a fresh cryptographically secure temporary password for an institution member,
+    forces first-login password change, and revokes active sessions.
+    Never logs plaintext passwords.
+    """
+    m = db.query(InstitutionMembership).filter(
+        InstitutionMembership.id == membership_id,
+        InstitutionMembership.institution_id == institution_id,
+    ).first()
+    if not m:
+        raise HTTPException(status_code=404, detail="Membership not found in this institution.")
+
+    user = db.query(User).filter(User.id == m.user_id).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="User account not found.")
+
+    if user.is_platform_admin and user.id != actor_user_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Institution administrators cannot reset a Platform Administrator's password.",
+        )
+
+    temp_password = generate_temp_password(14)
+    now = utc_now()
+    user.password_hash = hash_password(temp_password)
+    user.must_change_password = True
+
+    db.query(UserSession).filter(
+        UserSession.user_id == user.id,
+        UserSession.revoked_at.is_(None),
+    ).update({UserSession.revoked_at: now}, synchronize_session=False)
+
+    db.add(AuditLog(
+        institution_id=institution_id,
+        user_id=actor_user_id,
+        action="ADMIN_PASSWORD_RESET",
+        entity="User",
+        entity_id=str(user.id),
+        details=f"Temporary password reset issued for {user.email}; must_change_password enforced.",
+        ip_address=client_ip,
+    ))
+    db.commit()
+
+    return {
+        "user_id": user.id,
+        "membership_id": m.id,
+        "email": user.email,
+        "full_name": user.full_name,
+        "role": m.role,
+        "temporary_password": temp_password,
+        "must_change_password": True,
+        "reset_at": now.isoformat(),
     }
 
 

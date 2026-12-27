@@ -292,7 +292,7 @@ async def api_mark_attendance(
             max_age=365 * 24 * 3600,
             httponly=True,
             secure=settings.COOKIE_SECURE,
-            samesite="lax",
+            samesite=settings.COOKIE_SAMESITE,
         )
     return res
 
@@ -319,23 +319,33 @@ async def api_edit_attendance(
 
 @router.get("/qr-code/{token}")
 def api_generate_qr_code(token: str, request: Request):
+    env_frontend = os.getenv("FRONTEND_URL", "").strip().rstrip("/")
+    allowed_origins = {o.rstrip("/") for o in settings.CORS_ORIGINS if o}
+    if env_frontend:
+        allowed_origins.add(env_frontend)
+
+    client_frontend = None
     referer = request.headers.get("referer")
     origin = request.headers.get("origin")
-    client_frontend = None
+    candidate = None
     if referer:
         try:
             parsed = urlparse(referer)
-            client_frontend = f"{parsed.scheme}://{parsed.netloc}".rstrip("/")
+            candidate = f"{parsed.scheme}://{parsed.netloc}".rstrip("/")
         except Exception:
-            pass
+            candidate = None
     elif origin:
-        client_frontend = origin.rstrip("/")
+        candidate = origin.rstrip("/")
 
-    env_frontend = os.getenv("FRONTEND_URL", "").strip().rstrip("/")
+    if candidate and candidate in allowed_origins:
+        client_frontend = candidate
+
     if client_frontend:
         frontend_url = client_frontend
     elif env_frontend:
         frontend_url = env_frontend
+    elif settings.CORS_ORIGINS:
+        frontend_url = settings.CORS_ORIGINS[0].rstrip("/")
     else:
         frontend_url = "http://localhost:3000"
 

@@ -62,6 +62,72 @@ def generate_invite_token() -> str:
     return f"inv_{secrets.token_urlsafe(36)}"
 
 
+def generate_password_reset_token() -> str:
+    """Generates a cryptographically random single-use password reset token."""
+    return f"rst_{secrets.token_urlsafe(36)}"
+
+
+_TEMP_PWD_UPPER = "ABCDEFGHJKLMNPQRSTUVWXYZ"
+_TEMP_PWD_LOWER = "abcdefghijkmnopqrstuvwxyz"
+_TEMP_PWD_DIGITS = "23456789"
+_TEMP_PWD_SPECIAL = "@#$!%&*?"
+_TEMP_PWD_ALL = _TEMP_PWD_UPPER + _TEMP_PWD_LOWER + _TEMP_PWD_DIGITS + _TEMP_PWD_SPECIAL
+
+
+def generate_temp_password(length: int = 14) -> str:
+    """
+    Generates a unique, cryptographically secure temporary password using Python `secrets`.
+    Excludes ambiguous characters (0/O, 1/l/I) for usability while guaranteeing
+    uppercase, lowercase, digit, and special character requirements.
+    """
+    final_len = max(12, length)
+    chars = [
+        secrets.choice(_TEMP_PWD_UPPER),
+        secrets.choice(_TEMP_PWD_LOWER),
+        secrets.choice(_TEMP_PWD_DIGITS),
+        secrets.choice(_TEMP_PWD_SPECIAL),
+    ]
+    chars.extend(secrets.choice(_TEMP_PWD_ALL) for _ in range(final_len - 4))
+    # Fisher-Yates shuffle with CSPRNG
+    for i in range(len(chars) - 1, 0, -1):
+        j = secrets.randbelow(i + 1)
+        chars[i], chars[j] = chars[j], chars[i]
+    return "".join(chars)
+
+
+def validate_password_policy(password: str) -> Optional[str]:
+    """
+    Validates password against SmartAttend security policy.
+    Returns None if valid, or a human-readable error message if invalid.
+    """
+    if not password or len(password) < 8:
+        return "Password must be at least 8 characters long."
+    if len(password) > 128:
+        return "Password must not exceed 128 characters."
+    if not any(c.isupper() for c in password):
+        return "Password must include at least one uppercase letter."
+    if not any(c.islower() for c in password):
+        return "Password must include at least one lowercase letter."
+    if not any(c.isdigit() for c in password):
+        return "Password must include at least one number."
+    if not any(not c.isalnum() for c in password):
+        return "Password must include at least one special character."
+    return None
+
+
+def sanitize_csv_cell(value: object) -> str:
+    """
+    Neutralizes spreadsheet formula injection (CSV/Excel injection) by prefixing
+    dangerous leading characters (=, +, -, @, tab, CR) with a single quote.
+    """
+    if value is None:
+        return ""
+    s = str(value)
+    if s and s[0] in ("=", "+", "-", "@", "\t", "\r"):
+        return "'" + s
+    return s
+
+
 def create_access_token(data: dict, expires_delta: Optional[timedelta] = None) -> str:
     to_encode = data.copy()
     now_utc = datetime.now(timezone.utc)
