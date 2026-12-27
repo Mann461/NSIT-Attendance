@@ -3,48 +3,104 @@
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
+  AlertTriangle,
+  BookOpen,
+  Calendar,
   CheckCircle2,
   Copy,
   Download,
   FileSpreadsheet,
-  Loader2,
+  FileText,
+  GraduationCap,
+  KeyRound,
+  LayoutDashboard,
   RefreshCw,
+  Search,
+  Settings,
+  Smartphone,
+  UserPlus,
+  Users,
 } from "lucide-react";
-import TenantNavbar from "@/components/TenantNavbar";
+import AppShell, { NavItem } from "@/components/ui/AppShell";
+import {
+  Alert,
+  Badge,
+  Button,
+  Card,
+  ConfirmDialog,
+  EmptyState,
+  fieldInputClass,
+  fieldSelectClass,
+  Modal,
+  Skeleton,
+  StatCard,
+} from "@/components/ui/Primitives";
+import { useToast } from "@/components/ui/Toast";
 import SubjectReportExportBar from "@/components/SubjectReportExportBar";
 import {
   AuthUser,
-  downloadSubjectAttendanceReport,
   fetchWithAuth,
   formatApiError,
   getStoredUser,
+  sanitizeCsvCell,
 } from "@/config";
 
-type AdminTab = "overview" | "onboarding" | "bulk" | "academics" | "settings";
+type AdminTab =
+  | "overview"
+  | "students"
+  | "faculty"
+  | "devices"
+  | "onboarding"
+  | "bulk"
+  | "academics"
+  | "settings";
+
+interface CredentialSnapshot {
+  full_name: string;
+  email: string;
+  role: string;
+  temporary_password: string;
+  context?: string;
+}
+
+const DAY_NAMES = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
 export default function InstitutionAdminPage() {
   const router = useRouter();
+  const toast = useToast();
   const [user, setUser] = useState<AuthUser | null>(null);
   const [tab, setTab] = useState<AdminTab>("overview");
   const [loading, setLoading] = useState(true);
-  const [msg, setMsg] = useState("");
   const [error, setError] = useState("");
 
+  // Data
   const [summary, setSummary] = useState<any>(null);
   const [instInfo, setInstInfo] = useState<any>(null);
   const [classes, setClasses] = useState<any[]>([]);
   const [subjects, setSubjects] = useState<any[]>([]);
   const [facultyList, setFacultyList] = useState<any[]>([]);
+  const [students, setStudents] = useState<any[]>([]);
+  const [studentTotal, setStudentTotal] = useState(0);
+  const [studentSearch, setStudentSearch] = useState("");
+  const [studentClassFilter, setStudentClassFilter] = useState("");
+  const [studentPage, setStudentPage] = useState(0);
+  const [facultySearch, setFacultySearch] = useState("");
+  const [timetable, setTimetable] = useState<any[]>([]);
   const [members, setMembers] = useState<any[]>([]);
   const [invites, setInvites] = useState<any[]>([]);
   const [jobs, setJobs] = useState<any[]>([]);
+  const [devices, setDevices] = useState<any[]>([]);
+  const [deviceRequests, setDeviceRequests] = useState<any[]>([]);
   const [auditLogs, setAuditLogs] = useState<any[]>([]);
 
-  const [inviteEmail, setInviteEmail] = useState("");
-  const [inviteName, setInviteName] = useState("");
-  const [inviteRole, setInviteRole] = useState("STUDENT");
-  const [lastInviteToken, setLastInviteToken] = useState<string | null>(null);
+  // Credential one-time modal
+  const [credModal, setCredModal] = useState<CredentialSnapshot | null>(null);
 
+  // Confirm dialogs
+  const [confirmDeviceReset, setConfirmDeviceReset] = useState<{ id: number; name: string } | null>(null);
+
+  // Onboarding forms
+  const [onboardMode, setOnboardMode] = useState<"direct" | "invite">("direct");
   const [manEmail, setManEmail] = useState("");
   const [manName, setManName] = useState("");
   const [manRole, setManRole] = useState("STUDENT");
@@ -52,22 +108,27 @@ export default function InstitutionAdminPage() {
   const [manRoll, setManRoll] = useState("");
   const [manClassId, setManClassId] = useState("");
   const [manEmpCode, setManEmpCode] = useState("");
+  const [manDept, setManDept] = useState("");
+  const [lastInviteToken, setLastInviteToken] = useState<string | null>(null);
+  const [submittingAcct, setSubmittingAcct] = useState(false);
 
-  const [bulkType, setBulkType] = useState("STUDENT");
+  // Bulk import
+  const [bulkType, setBulkType] = useState<"STUDENT" | "FACULTY" | "TIMETABLE">("STUDENT");
+  const [bulkMode, setBulkMode] = useState<"direct" | "invite">("direct");
   const [bulkFile, setBulkFile] = useState<File | null>(null);
   const [bulkPreview, setBulkPreview] = useState<any>(null);
   const [bulkLoading, setBulkLoading] = useState(false);
   const [generatedInvites, setGeneratedInvites] = useState<any[]>([]);
+  const [generatedCreds, setGeneratedCreds] = useState<any[]>([]);
 
+  // Academics forms
   const [clsName, setClsName] = useState("");
   const [clsCode, setClsCode] = useState("");
   const [clsSem, setClsSem] = useState("I");
   const [clsRoom, setClsRoom] = useState("");
-
   const [subCode, setSubCode] = useState("");
   const [subName, setSubName] = useState("");
   const [subType, setSubType] = useState("THEORY");
-
   const [ttClassId, setTtClassId] = useState("");
   const [ttSubjectId, setTtSubjectId] = useState("");
   const [ttFacultyId, setTtFacultyId] = useState("");
@@ -76,11 +137,29 @@ export default function InstitutionAdminPage() {
   const [ttEnd, setTtEnd] = useState("10:25");
   const [ttRoom, setTtRoom] = useState("101");
 
+  // Settings
   const [setYear, setSetYear] = useState("2026-27");
   const [setThreshold, setSetThreshold] = useState(75);
-  const [setPrimary, setSetPrimary] = useState("#1E3A8A");
-  const [setAccent, setSetAccent] = useState("#1D4ED8");
-  const [setDuration, setSetDuration] = useState(10);
+  const [setPrimary, setSetPrimary] = useState("#4F46E5");
+  const [setAccent, setSetAccent] = useState("#6366F1");
+  const [setDuration, setSetDuration] = useState(5);
+
+  const loadStudents = useCallback(
+    async (page = studentPage, search = studentSearch, classId = studentClassFilter) => {
+      const qs = new URLSearchParams();
+      qs.set("limit", "25");
+      qs.set("offset", String(page * 25));
+      if (search.trim()) qs.set("search", search.trim());
+      if (classId) qs.set("class_id", classId);
+      const res = await fetchWithAuth(`/api/v1/institutions/current/students?${qs.toString()}`);
+      if (res.ok) {
+        const d = await res.json();
+        setStudents(d.items || []);
+        setStudentTotal(d.total || 0);
+      }
+    },
+    [studentPage, studentSearch, studentClassFilter]
+  );
 
   const loadAll = useCallback(async () => {
     setLoading(true);
@@ -93,10 +172,14 @@ export default function InstitutionAdminPage() {
       }
       if (!meRes.ok) {
         const errData = await meRes.json().catch(() => ({}));
-        setError(formatApiError(errData?.detail, "Institution access is inactive or suspended."));
+        setError(formatApiError(errData?.detail, "Institution access is inactive."));
         return;
       }
-      const meData = await meRes.json();
+      const meData = (await meRes.json()) as AuthUser;
+      if (meData.must_change_password) {
+        router.push("/change-password");
+        return;
+      }
       setUser(meData);
 
       const [
@@ -105,9 +188,12 @@ export default function InstitutionAdminPage() {
         clsRes,
         subRes,
         facRes,
+        ttRes,
         memRes,
         invRes,
         jobRes,
+        devRes,
+        reqRes,
         audRes,
       ] = await Promise.all([
         fetchWithAuth("/api/v1/dashboard/admin"),
@@ -115,9 +201,12 @@ export default function InstitutionAdminPage() {
         fetchWithAuth("/api/v1/institutions/current/classes"),
         fetchWithAuth("/api/v1/institutions/current/subjects"),
         fetchWithAuth("/api/v1/institutions/current/faculty"),
+        fetchWithAuth("/api/v1/institutions/current/timetable"),
         fetchWithAuth("/api/v1/onboarding/members?limit=200"),
         fetchWithAuth("/api/v1/onboarding/invites?limit=100"),
         fetchWithAuth("/api/v1/onboarding/bulk/jobs?limit=25"),
+        fetchWithAuth("/api/v1/devices"),
+        fetchWithAuth("/api/v1/devices/requests"),
         fetchWithAuth("/api/v1/reports/audit-logs?limit=100"),
       ]);
 
@@ -128,9 +217,9 @@ export default function InstitutionAdminPage() {
         if (cur.settings) {
           setSetYear(cur.settings.academic_year || "2026-27");
           setSetThreshold(cur.settings.min_attendance_threshold ?? 75);
-          setSetPrimary(cur.settings.primary_color || "#1E3A8A");
-          setSetAccent(cur.settings.accent_color || "#1D4ED8");
-          setSetDuration(cur.settings.default_session_duration_minutes ?? 10);
+          setSetPrimary(cur.settings.primary_color || "#4F46E5");
+          setSetAccent(cur.settings.accent_color || "#6366F1");
+          setSetDuration(cur.settings.default_session_duration_minutes ?? 5);
         }
       }
       if (clsRes.ok) {
@@ -149,10 +238,15 @@ export default function InstitutionAdminPage() {
         setFacultyList(fc);
         if (fc.length > 0 && !ttFacultyId) setTtFacultyId(String(fc[0].id));
       }
+      if (ttRes.ok) setTimetable(await ttRes.json());
       if (memRes.ok) setMembers((await memRes.json()).items || []);
       if (invRes.ok) setInvites((await invRes.json()).items || []);
       if (jobRes.ok) setJobs(await jobRes.json());
+      if (devRes.ok) setDevices(await devRes.json());
+      if (reqRes.ok) setDeviceRequests(await reqRes.json());
       if (audRes.ok) setAuditLogs(await audRes.json());
+
+      await loadStudents(0, "", "");
     } catch {
       setError("Error loading Institution Admin workspace.");
     } finally {
@@ -165,75 +259,117 @@ export default function InstitutionAdminPage() {
     loadAll();
   }, [loadAll]);
 
-  const handleDownloadReport = async (fmt: "excel" | "csv") => {
-    const res = await downloadSubjectAttendanceReport(
-      fmt,
-      classes[0]?.id ?? null,
-      subjects[0]?.id ?? null,
-      subjects[0]?.code
-    );
-    if (!res.ok) {
-      setError(res.error || `Unable to export ${fmt.toUpperCase()} report.`);
+  useEffect(() => {
+    if (!loading) {
+      const t = setTimeout(() => loadStudents(studentPage, studentSearch, studentClassFilter), 220);
+      return () => clearTimeout(t);
+    }
+  }, [studentPage, studentSearch, studentClassFilter]);
+
+  const handleCopyText = (text: string, label = "Copied to clipboard") => {
+    navigator.clipboard.writeText(text);
+    toast.success(label);
+  };
+
+  const buildInviteLink = (token: string) =>
+    typeof window !== "undefined"
+      ? `${window.location.origin}/invite?token=${encodeURIComponent(token)}`
+      : `/invite?token=${encodeURIComponent(token)}`;
+
+  const downloadCsvRows = (headers: string[], rows: unknown[][], filename: string) => {
+    const lines = [
+      headers.map(sanitizeCsvCell).join(","),
+      ...rows.map((r) => r.map(sanitizeCsvCell).join(",")),
+    ];
+    const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleCreateAccount = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSubmittingAcct(true);
+    try {
+      const payload: Record<string, any> = {
+        email: manEmail.trim(),
+        full_name: manName.trim(),
+        role: manRole,
+        onboarding_mode: onboardMode,
+      };
+      if (manRole === "STUDENT") {
+        payload.enrollment_no = manEnrollment.trim() || undefined;
+        payload.roll_no = manRoll.trim() || undefined;
+        if (manClassId) payload.class_id = Number(manClassId);
+      } else if (manRole === "FACULTY") {
+        payload.employee_code = manEmpCode.trim() || undefined;
+        payload.department = manDept.trim() || "General";
+      }
+
+      const res = await fetchWithAuth("/api/v1/onboarding/accounts/manual", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast.error("Account creation failed", formatApiError(data?.detail));
+        return;
+      }
+
+      if (onboardMode === "direct") {
+        if (data.temporary_password) {
+          setCredModal({
+            full_name: data.full_name,
+            email: data.email,
+            role: data.role,
+            temporary_password: data.temporary_password,
+            context: "Account created with mandatory first-login password change.",
+          });
+        } else {
+          toast.success("Existing user linked", `${data.email} added to this institution.`);
+        }
+      } else {
+        setLastInviteToken(data.invite_token || null);
+        toast.success("Invite issued", `Activation link generated for ${data.email}.`);
+      }
+
+      setManEmail("");
+      setManName("");
+      setManEnrollment("");
+      setManRoll("");
+      setManEmpCode("");
+      await loadAll();
+    } finally {
+      setSubmittingAcct(false);
     }
   };
 
-  const handleCreateInvite = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setMsg("");
-    setError("");
-    const res = await fetchWithAuth("/api/v1/onboarding/invites", {
+  const handleResetMemberPassword = async (membershipId: number | null, fullName: string, email: string) => {
+    if (!membershipId) {
+      toast.error("Cannot reset", "Membership record not found.");
+      return;
+    }
+    const res = await fetchWithAuth(`/api/v1/onboarding/members/${membershipId}/reset-password`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        email: inviteEmail.trim(),
-        full_name: inviteName.trim() || undefined,
-        role: inviteRole,
-        expires_hours: 72,
-      }),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      setError(formatApiError(data?.detail, "Failed to issue invite."));
+      toast.error("Password reset failed", formatApiError(data?.detail));
       return;
     }
-    setLastInviteToken(data.invite_token || null);
-    setInviteEmail("");
-    setInviteName("");
-    setMsg(`Invitation issued for ${data.email}. Copy the onboarding link below.`);
-    await loadAll();
-  };
-
-  const handleManualCreate = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setMsg("");
-    setError("");
-    const payload: Record<string, any> = {
-      email: manEmail.trim(),
-      full_name: manName.trim(),
-      role: manRole,
-    };
-    if (manRole === "STUDENT") {
-      payload.enrollment_no = manEnrollment.trim() || undefined;
-      payload.roll_no = manRoll.trim() || undefined;
-      if (manClassId) payload.class_id = Number(manClassId);
-    } else if (manRole === "FACULTY") {
-      payload.employee_code = manEmpCode.trim() || undefined;
-    }
-    const res = await fetchWithAuth("/api/v1/onboarding/accounts/manual", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
+    setCredModal({
+      full_name: fullName || data.full_name,
+      email: email || data.email,
+      role: data.role,
+      temporary_password: data.temporary_password,
+      context: "Temporary password reset issued. Previous sessions were revoked.",
     });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      setError(formatApiError(data?.detail, "Failed to create manual account invite."));
-      return;
-    }
-    setLastInviteToken(data.invite_token || null);
-    setManEmail("");
-    setManName("");
-    setMsg(`Invitation-backed account prepared for ${data.email}.`);
-    await loadAll();
   };
 
   const handleMemberRoleChange = async (membershipId: number, role: string) => {
@@ -243,11 +379,11 @@ export default function InstitutionAdminPage() {
       body: JSON.stringify({ role }),
     });
     if (res.ok) {
-      setMsg("Member role updated.");
+      toast.success("Role updated");
       await loadAll();
     } else {
       const d = await res.json().catch(() => ({}));
-      setError(formatApiError(d?.detail, "Unable to update member role."));
+      toast.error("Update failed", formatApiError(d?.detail));
     }
   };
 
@@ -257,102 +393,66 @@ export default function InstitutionAdminPage() {
       method: "POST",
     });
     if (res.ok) {
-      setMsg(`Member ${action}d.`);
+      toast.success(`Member ${action}d`);
       await loadAll();
     } else {
       const d = await res.json().catch(() => ({}));
-      setError(formatApiError(d?.detail, `Unable to ${action} member.`));
+      toast.error("Action failed", formatApiError(d?.detail));
     }
   };
 
-  const handleRevokeInvite = async (inviteId: number) => {
-    const res = await fetchWithAuth(`/api/v1/onboarding/invites/${inviteId}/revoke`, {
+  const handleReviewDeviceRequest = async (requestId: number, decision: "APPROVE" | "REJECT") => {
+    const res = await fetchWithAuth(`/api/v1/devices/requests/${requestId}/review`, {
       method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        decision,
+        review_note: decision === "APPROVE" ? "Approved by Institution Admin" : "Rejected by Institution Admin",
+      }),
     });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      toast.error("Review failed", formatApiError(data?.detail));
+      return;
+    }
+    toast.success(
+      decision === "APPROVE" ? "Replacement approved" : "Request rejected",
+      data.message
+    );
+    await loadAll();
+  };
+
+  const executeDeviceReset = async () => {
+    if (!confirmDeviceReset) return;
+    const res = await fetchWithAuth("/api/v1/devices/reset", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        student_id: confirmDeviceReset.id,
+        reason: "Administrator authorized device reset",
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
     if (res.ok) {
-      setMsg("Invitation revoked.");
+      toast.success("Device revoked", `${confirmDeviceReset.name} may now register a new phone.`);
       await loadAll();
+    } else {
+      toast.error("Reset failed", formatApiError(data?.detail));
     }
-  };
-
-  const buildInviteLink = (token: string) =>
-    typeof window !== "undefined"
-      ? `${window.location.origin}/invite?token=${encodeURIComponent(token)}`
-      : `/invite?token=${encodeURIComponent(token)}`;
-
-  const downloadInvitesCsv = (rows: any[], prefix = "activation_links") => {
-    if (!rows || rows.length === 0) return;
-    const esc = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
-    const lines = [
-      ["Full Name", "Email", "Role", "Activation Link", "Expires At"].map(esc).join(","),
-      ...rows.map((r) =>
-        [r.full_name || "", r.email, r.role, buildInviteLink(r.invite_token), r.expires_at]
-          .map(esc)
-          .join(",")
-      ),
-    ];
-    const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `${prefix}_${new Date().toISOString().slice(0, 10)}.csv`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
-  };
-
-  const handleReissueInvite = async (inviteId: number) => {
-    setError("");
-    const res = await fetchWithAuth(`/api/v1/onboarding/invites/${inviteId}/reissue`, {
-      method: "POST",
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      setError(formatApiError(data?.detail, "Unable to reissue activation link."));
-      return;
-    }
-    setLastInviteToken(data.invite_token || null);
-    setMsg(`Fresh activation link generated for ${data.email}. Copy it from the green banner above.`);
-    await loadAll();
-  };
-
-  const handleReissueAllPending = async () => {
-    setError("");
-    const res = await fetchWithAuth("/api/v1/onboarding/invites/reissue-pending", {
-      method: "POST",
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      setError(formatApiError(data?.detail, "Unable to reissue pending links."));
-      return;
-    }
-    const list = Array.isArray(data?.invites) ? data.invites : [];
-    if (list.length === 0) {
-      setMsg("No pending invitations found to reissue.");
-      return;
-    }
-    setGeneratedInvites(list);
-    downloadInvitesCsv(list, "pending_activation_links");
-    setMsg(`Reissued ${list.length} pending activation links and downloaded CSV.`);
-    await loadAll();
+    setConfirmDeviceReset(null);
   };
 
   const handleBulkPreview = async () => {
     if (!bulkFile) return;
     setBulkLoading(true);
-    setError("");
     try {
       const fd = new FormData();
       fd.append("file", bulkFile);
       fd.append("import_type", bulkType);
-      const res = await fetchWithAuth("/api/v1/onboarding/bulk/preview", {
-        method: "POST",
-        body: fd,
-      });
+      const res = await fetchWithAuth("/api/v1/onboarding/bulk/preview", { method: "POST", body: fd });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setError(formatApiError(data?.detail, "Bulk preview failed."));
+        toast.error("Preview failed", formatApiError(data?.detail));
         return;
       }
       setBulkPreview(data);
@@ -364,25 +464,25 @@ export default function InstitutionAdminPage() {
   const handleBulkCommit = async () => {
     if (!bulkFile) return;
     setBulkLoading(true);
-    setError("");
-    setMsg("");
     try {
       const fd = new FormData();
       fd.append("file", bulkFile);
       fd.append("import_type", bulkType);
+      fd.append("onboarding_mode", bulkType === "TIMETABLE" ? "invite" : bulkMode);
       fd.append("async_mode", "false");
-      const res = await fetchWithAuth("/api/v1/onboarding/bulk/commit", {
-        method: "POST",
-        body: fd,
-      });
+      const res = await fetchWithAuth("/api/v1/onboarding/bulk/commit", { method: "POST", body: fd });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setError(formatApiError(data?.detail, "Bulk import commit failed."));
+        toast.error("Bulk import failed", formatApiError(data?.detail));
         return;
       }
-      setMsg(
-        `Bulk import completed: ${data.success_count ?? 0} created, ${data.skipped_count ?? 0} skipped, ${data.error_count ?? 0} errors.`
+      toast.success(
+        "Import completed",
+        `${data.success_count ?? 0} created, ${data.skipped_count ?? 0} skipped.`
       );
+      if (Array.isArray(data.generated_credentials) && data.generated_credentials.length > 0) {
+        setGeneratedCreds(data.generated_credentials);
+      }
       if (Array.isArray(data.generated_invites) && data.generated_invites.length > 0) {
         setGeneratedInvites(data.generated_invites);
       }
@@ -390,6 +490,24 @@ export default function InstitutionAdminPage() {
       await loadAll();
     } finally {
       setBulkLoading(false);
+    }
+  };
+
+  const handleReissueInvite = async (inviteId: number) => {
+    const res = await fetchWithAuth(`/api/v1/onboarding/invites/${inviteId}/reissue`, { method: "POST" });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok) {
+      setLastInviteToken(data.invite_token || null);
+      toast.success("Activation link reissued", data.email);
+      await loadAll();
+    }
+  };
+
+  const handleRevokeInvite = async (inviteId: number) => {
+    const res = await fetchWithAuth(`/api/v1/onboarding/invites/${inviteId}/revoke`, { method: "POST" });
+    if (res.ok) {
+      toast.success("Invitation revoked");
+      await loadAll();
     }
   };
 
@@ -409,14 +527,12 @@ export default function InstitutionAdminPage() {
       }),
     });
     if (res.ok) {
-      setClsName("");
-      setClsCode("");
-      setClsRoom("");
-      setMsg("Class cohort created.");
+      setClsName(""); setClsCode(""); setClsRoom("");
+      toast.success("Class cohort created");
       await loadAll();
     } else {
       const d = await res.json().catch(() => ({}));
-      setError(formatApiError(d?.detail, "Unable to create class."));
+      toast.error("Failed to create class", formatApiError(d?.detail));
     }
   };
 
@@ -433,13 +549,12 @@ export default function InstitutionAdminPage() {
       }),
     });
     if (res.ok) {
-      setSubCode("");
-      setSubName("");
-      setMsg("Subject added.");
+      setSubCode(""); setSubName("");
+      toast.success("Subject added");
       await loadAll();
     } else {
       const d = await res.json().catch(() => ({}));
-      setError(formatApiError(d?.detail, "Unable to add subject."));
+      toast.error("Failed to add subject", formatApiError(d?.detail));
     }
   };
 
@@ -461,11 +576,11 @@ export default function InstitutionAdminPage() {
       }),
     });
     if (res.ok) {
-      setMsg("Timetable slot added.");
+      toast.success("Timetable slot added");
       await loadAll();
     } else {
       const d = await res.json().catch(() => ({}));
-      setError(formatApiError(d?.detail, "Unable to create timetable entry."));
+      toast.error("Failed to add slot", formatApiError(d?.detail));
     }
   };
 
@@ -483,183 +598,518 @@ export default function InstitutionAdminPage() {
       }),
     });
     if (res.ok) {
-      setMsg("Institution settings saved.");
+      toast.success("Institution settings saved");
       await loadAll();
     } else {
       const d = await res.json().catch(() => ({}));
-      setError(formatApiError(d?.detail, "Unable to save settings."));
+      toast.error("Save failed", formatApiError(d?.detail));
     }
   };
 
-  const inviteUrl =
-    lastInviteToken && typeof window !== "undefined"
-      ? `${window.location.origin}/invite?token=${encodeURIComponent(lastInviteToken)}`
-      : "";
+  const pendingDevReqs = deviceRequests.filter((r) => r.status === "PENDING").length;
+  const filteredFaculty = facultyList.filter((f) => {
+    const q = facultySearch.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      (f.full_name || "").toLowerCase().includes(q) ||
+      (f.email || "").toLowerCase().includes(q) ||
+      (f.employee_code || "").toLowerCase().includes(q) ||
+      (f.department || "").toLowerCase().includes(q)
+    );
+  });
 
-  const inputCls =
-    "w-full px-3 py-2 rounded-md bg-white border border-stone-300 text-xs sm:text-sm text-stone-900 placeholder:text-stone-400 focus:outline-none focus:border-blue-900";
+  const navItems: NavItem[] = [
+    { id: "overview", label: "Overview", icon: LayoutDashboard },
+    { id: "students", label: "Students", icon: GraduationCap, badge: studentTotal || undefined },
+    { id: "faculty", label: "Faculty", icon: Users, badge: facultyList.length || undefined },
+    { id: "devices", label: "Devices & Requests", icon: Smartphone, badge: pendingDevReqs || undefined },
+    { id: "onboarding", label: "Onboarding & Access", icon: UserPlus },
+    { id: "bulk", label: "Bulk Import", icon: FileSpreadsheet },
+    { id: "academics", label: "Classes & Timetable", icon: BookOpen },
+    { id: "settings", label: "Settings & Audit", icon: Settings },
+  ];
+
+  const inviteUrl = lastInviteToken ? buildInviteLink(lastInviteToken) : "";
+  const totalPages = Math.max(1, Math.ceil(studentTotal / 25));
 
   return (
-    <div className="min-h-screen bg-[#F7F7F5] text-stone-900">
-      <TenantNavbar user={user} sectionTitle="Registrar & Admin" />
-
-      <main className="max-w-7xl mx-auto px-4 sm:px-6 py-8 space-y-6">
-        <div className="flex flex-wrap items-end justify-between gap-4 border-b border-stone-200 pb-5">
+    <AppShell
+      user={user}
+      sectionTitle="Institution Admin"
+      navItems={navItems}
+      activeId={tab}
+      onSelectNav={(id) => setTab(id as AdminTab)}
+      headerActions={
+        <Button variant="outline" size="sm" onClick={loadAll}>
+          <RefreshCw className="w-3.5 h-3.5" />
+          <span className="hidden sm:inline">Refresh</span>
+        </Button>
+      }
+    >
+      <div className="space-y-6">
+        <div className="flex flex-wrap items-end justify-between gap-4">
           <div>
-            <p className="text-xs font-medium uppercase tracking-wider text-stone-500">
-              Institution Workspace
+            <p className="text-xs font-medium text-[#737B90]">
+              {instInfo?.institution_type || "Institution"} Workspace
             </p>
-            <h1 className="font-serif text-2xl sm:text-3xl font-medium text-stone-950 mt-0.5">
-              {instInfo?.name || "Institution"} Administration
+            <h1 className="font-heading text-2xl sm:text-[26px] font-semibold text-[#171B2C] mt-0.5">
+              {instInfo?.name || "Administration"}
             </h1>
           </div>
-          <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              onClick={() => handleDownloadReport("excel")}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-emerald-700 hover:bg-emerald-800 text-xs font-medium text-white"
-            >
-              <Download className="w-3.5 h-3.5" />
-              Export Excel
-            </button>
-            <button
-              type="button"
-              onClick={() => handleDownloadReport("csv")}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-white hover:bg-stone-50 border border-stone-300 text-xs font-medium text-stone-700"
-            >
-              <Download className="w-3.5 h-3.5" />
-              Export CSV
-            </button>
-            <button
-              type="button"
-              onClick={loadAll}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-white hover:bg-stone-50 border border-stone-300 text-xs font-medium text-stone-700"
-            >
-              <RefreshCw className="w-3.5 h-3.5" />
-              Refresh
-            </button>
-          </div>
+          <Button size="sm" onClick={() => setTab("onboarding")}>
+            <UserPlus className="w-3.5 h-3.5" />
+            Add User
+          </Button>
         </div>
 
-        {msg && (
-          <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-medium">
-            {msg}
-          </div>
-        )}
-        {error && (
-          <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-red-900 text-xs font-medium">
-            {error}
-          </div>
-        )}
-
-        {/* Underlined Tabs */}
-        <div className="flex flex-wrap gap-6 border-b border-stone-200 text-sm">
-          {[
-            { id: "overview", label: "Overview & Reports" },
-            { id: "onboarding", label: "Members & Invites" },
-            { id: "bulk", label: "Bulk CSV / Excel" },
-            { id: "academics", label: "Classes & Timetable" },
-            { id: "settings", label: "Settings & Audit" },
-          ].map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => setTab(item.id as AdminTab)}
-              className={`pb-3 border-b-2 text-xs sm:text-sm font-medium transition ${tab === item.id
-                  ? "border-blue-900 text-blue-950"
-                  : "border-transparent text-stone-500 hover:text-stone-800"
-                }`}
-            >
-              {item.label}
-            </button>
-          ))}
-        </div>
+        {error && <Alert tone="danger">{error}</Alert>}
 
         {loading ? (
-          <div className="py-16 flex items-center justify-center">
-            <Loader2 className="w-5 h-5 animate-spin text-blue-900" />
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <Skeleton className="h-28" />
+            <Skeleton className="h-28" />
+            <Skeleton className="h-28" />
+            <Skeleton className="h-28" />
           </div>
         ) : tab === "overview" ? (
           <div className="space-y-6">
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 bg-white border border-stone-200 rounded-xl divide-y sm:divide-y-0 sm:divide-x divide-stone-200">
-              <div className="p-4">
-                <p className="text-xs text-stone-500">Enrolled Students</p>
-                <p className="font-mono text-2xl font-bold text-stone-950 mt-1 tabular-nums">
-                  {summary?.total_students ?? 0}
-                </p>
-              </div>
-              <div className="p-4">
-                <p className="text-xs text-stone-500">Faculty</p>
-                <p className="font-mono text-2xl font-bold text-stone-950 mt-1 tabular-nums">
-                  {summary?.total_faculty ?? 0}
-                </p>
-              </div>
-              <div className="p-4">
-                <p className="text-xs text-stone-500">Classes</p>
-                <p className="font-mono text-2xl font-bold text-blue-900 mt-1 tabular-nums">
-                  {summary?.total_classes ?? 0}
-                </p>
-              </div>
-              <div className="p-4">
-                <p className="text-xs text-stone-500">Subjects</p>
-                <p className="font-mono text-2xl font-bold text-stone-950 mt-1 tabular-nums">
-                  {summary?.total_subjects ?? 0}
-                </p>
-              </div>
-              <div className="p-4">
-                <p className="text-xs text-stone-500">Attendance Average</p>
-                <p className="font-mono text-2xl font-bold text-emerald-700 mt-1 tabular-nums">
-                  {summary?.overall_class_attendance ?? 0}%
-                </p>
-              </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              <StatCard
+                label="Total Students"
+                value={summary?.total_students ?? 0}
+                hint={`${summary?.total_classes ?? 0} active classes`}
+                icon={GraduationCap}
+                tone="primary"
+              />
+              <StatCard
+                label="Total Faculty"
+                value={summary?.total_faculty ?? 0}
+                hint={`${summary?.total_subjects ?? 0} subjects`}
+                icon={Users}
+                tone="primary"
+              />
+              <StatCard
+                label="Average Attendance"
+                value={`${summary?.overall_class_attendance ?? 0}%`}
+                hint={`${summary?.conducted_lectures_count ?? 0}/${summary?.today_lectures_count ?? 0} lectures today`}
+                icon={CheckCircle2}
+                tone="success"
+              />
+              <StatCard
+                label={`Below ${summary?.min_attendance_threshold ?? 75}%`}
+                value={(summary?.low_attendance_students || []).length}
+                hint="Students needing attention"
+                icon={AlertTriangle}
+                tone={(summary?.low_attendance_students || []).length > 0 ? "warning" : "success"}
+              />
             </div>
 
             <SubjectReportExportBar
               classes={classes}
               subjects={subjects}
-              onError={(m) => {
-                setMsg("");
-                setError(m);
-              }}
-              onSuccess={(m) => {
-                setError("");
-                setMsg(m);
-              }}
+              onError={(m) => toast.error("Export failed", m)}
+              onSuccess={(m) => toast.success("Export ready", m)}
             />
 
-            <div className="bg-white border border-stone-200 rounded-xl overflow-hidden">
-              <div className="px-5 py-3.5 border-b border-stone-200 bg-stone-50/70">
-                <h2 className="font-semibold text-sm text-stone-900">
-                  Students Below Minimum Threshold ({summary?.min_attendance_threshold ?? 75}%)
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+              <Card className="lg:col-span-7 overflow-hidden">
+                <div className="px-5 py-4 border-b border-[#E8EAF1] flex items-center justify-between">
+                  <h2 className="text-sm font-semibold text-[#171B2C]">
+                    Students Below {summary?.min_attendance_threshold ?? 75}% Threshold
+                  </h2>
+                  <Badge tone="warning">
+                    {(summary?.low_attendance_students || []).length} flagged
+                  </Badge>
+                </div>
+                {(summary?.low_attendance_students || []).length === 0 ? (
+                  <EmptyState
+                    icon={CheckCircle2}
+                    title="All students on track"
+                    description="No students currently fall below the minimum institutional attendance threshold."
+                  />
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-xs text-left">
+                      <thead className="bg-[#F7F8FC] border-b border-[#E8EAF1] text-[11px] uppercase text-[#737B90]">
+                        <tr>
+                          <th className="px-4 py-2.5">Roll</th>
+                          <th className="px-4 py-2.5">Student</th>
+                          <th className="px-4 py-2.5">Enrollment</th>
+                          <th className="px-4 py-2.5 text-right">Attendance</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#F1F3F9]">
+                        {summary.low_attendance_students.map((s: any, idx: number) => (
+                          <tr key={s.id || idx} className="hover:bg-[#F7F8FC]/60">
+                            <td className="px-4 py-3 font-mono text-[#737B90] tabular-nums">{s.roll_no}</td>
+                            <td className="px-4 py-3 font-medium text-[#171B2C]">{s.name}</td>
+                            <td className="px-4 py-3 font-mono text-[#737B90] tabular-nums">{s.enrollment_no}</td>
+                            <td className="px-4 py-3 text-right">
+                              <Badge tone="warning">
+                                {s.overall_percentage ?? s.percentage ?? 0}%
+                              </Badge>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </Card>
+
+              <Card className="lg:col-span-5 overflow-hidden">
+                <div className="px-5 py-4 border-b border-[#E8EAF1] flex items-center justify-between">
+                  <h2 className="text-sm font-semibold text-[#171B2C]">Recent Activity</h2>
+                  <button
+                    type="button"
+                    onClick={() => setTab("settings")}
+                    className="text-xs font-medium text-[#4F46E5] hover:underline"
+                  >
+                    Audit log
+                  </button>
+                </div>
+                {auditLogs.length === 0 ? (
+                  <EmptyState
+                    icon={FileText}
+                    title="No activity yet"
+                    description="Account, device, and attendance events appear here."
+                  />
+                ) : (
+                  <div className="divide-y divide-[#F1F3F9] max-h-80 overflow-y-auto">
+                    {auditLogs.slice(0, 8).map((l) => (
+                      <div key={l.id} className="px-5 py-3 text-xs space-y-0.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-mono font-semibold text-[#4F46E5] truncate">
+                            {l.action}
+                          </span>
+                          <span className="text-[10px] font-mono text-[#737B90] whitespace-nowrap tabular-nums">
+                            {l.timestamp}
+                          </span>
+                        </div>
+                        <p className="text-[#64748B] truncate">{l.details}</p>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </Card>
+            </div>
+          </div>
+        ) : tab === "students" ? (
+          <Card className="overflow-hidden">
+            <div className="p-4 sm:p-5 border-b border-[#E8EAF1] flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2.5 flex-1 min-w-0">
+                <div className="relative w-full sm:w-72">
+                  <Search className="w-3.5 h-3.5 text-[#737B90] absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={studentSearch}
+                    onChange={(e) => {
+                      setStudentSearch(e.target.value);
+                      setStudentPage(0);
+                    }}
+                    placeholder="Search name, email, enrollment..."
+                    className={`${fieldInputClass} !pl-9 !py-2 !text-xs`}
+                  />
+                </div>
+                <select
+                  aria-label="Filter by class"
+                  value={studentClassFilter}
+                  onChange={(e) => {
+                    setStudentClassFilter(e.target.value);
+                    setStudentPage(0);
+                  }}
+                  className={`${fieldSelectClass} !w-auto !py-2 !text-xs`}
+                >
+                  <option value="">All Classes</option>
+                  {classes.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <span className="text-xs text-[#737B90] tabular-nums">{studentTotal} students</span>
+            </div>
+
+            {students.length === 0 ? (
+              <EmptyState
+                icon={GraduationCap}
+                title="No students found"
+                description="Add students individually or run a bulk CSV/Excel import."
+                action={<Button onClick={() => setTab("onboarding")}>Add Student</Button>}
+              />
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs text-left">
+                  <thead className="bg-[#F7F8FC] border-b border-[#E8EAF1] text-[11px] uppercase tracking-wider text-[#737B90]">
+                    <tr>
+                      <th className="px-4 py-3">Roll</th>
+                      <th className="px-4 py-3">Student</th>
+                      <th className="px-4 py-3">Enrollment</th>
+                      <th className="px-4 py-3">Class</th>
+                      <th className="px-4 py-3">Device</th>
+                      <th className="px-4 py-3">Password</th>
+                      <th className="px-4 py-3 text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#F1F3F9]">
+                    {students.map((s) => (
+                      <tr key={s.id} className="hover:bg-[#F7F8FC]/60">
+                        <td className="px-4 py-3 font-mono text-[#737B90] tabular-nums">{s.roll_no}</td>
+                        <td className="px-4 py-3">
+                          <p className="font-medium text-[#171B2C]">{s.full_name}</p>
+                          <p className="text-[11px] font-mono text-[#737B90]">{s.email}</p>
+                        </td>
+                        <td className="px-4 py-3 font-mono text-[#64748B] tabular-nums">{s.enrollment_no}</td>
+                        <td className="px-4 py-3 text-[#64748B]">{s.class_name}</td>
+                        <td className="px-4 py-3">
+                          <Badge tone={s.device_status === "BOUND" ? "success" : "neutral"}>
+                            {s.device_status}
+                          </Badge>
+                        </td>
+                        <td className="px-4 py-3">
+                          <Badge tone={s.must_change_password ? "warning" : "success"}>
+                            {s.must_change_password ? "TEMP" : "ACTIVE"}
+                          </Badge>
+                        </td>
+                        <td className="px-4 py-3 text-right space-x-1.5 whitespace-nowrap">
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() =>
+                              handleResetMemberPassword(s.membership_id, s.full_name, s.email)
+                            }
+                          >
+                            <KeyRound className="w-3 h-3" />
+                            Reset Pwd
+                          </Button>
+                          {s.device_status === "BOUND" && (
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              onClick={() => setConfirmDeviceReset({ id: s.id, name: s.full_name })}
+                            >
+                              <Smartphone className="w-3 h-3" />
+                              Reset Phone
+                            </Button>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            {totalPages > 1 && (
+              <div className="px-4 py-3 border-t border-[#E8EAF1] flex items-center justify-between text-xs">
+                <span className="text-[#737B90] tabular-nums">
+                  Page {studentPage + 1} of {totalPages}
+                </span>
+                <div className="flex gap-2">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={studentPage === 0}
+                    onClick={() => setStudentPage((p) => Math.max(0, p - 1))}
+                  >
+                    Previous
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={studentPage + 1 >= totalPages}
+                    onClick={() => setStudentPage((p) => p + 1)}
+                  >
+                    Next
+                  </Button>
+                </div>
+              </div>
+            )}
+          </Card>
+        ) : tab === "faculty" ? (
+          <Card className="overflow-hidden">
+            <div className="p-4 sm:p-5 border-b border-[#E8EAF1] flex flex-wrap items-center justify-between gap-3">
+              <div className="relative w-full sm:w-72">
+                <Search className="w-3.5 h-3.5 text-[#737B90] absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={facultySearch}
+                  onChange={(e) => setFacultySearch(e.target.value)}
+                  placeholder="Search faculty name, code, dept..."
+                  className={`${fieldInputClass} !pl-9 !py-2 !text-xs`}
+                />
+              </div>
+              <span className="text-xs text-[#737B90] tabular-nums">
+                {filteredFaculty.length} faculty members
+              </span>
+            </div>
+            {filteredFaculty.length === 0 ? (
+              <EmptyState
+                icon={Users}
+                title="No faculty found"
+                description="Add faculty accounts in Onboarding & Access or via Bulk Import."
+              />
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs text-left">
+                  <thead className="bg-[#F7F8FC] border-b border-[#E8EAF1] text-[11px] uppercase tracking-wider text-[#737B90]">
+                    <tr>
+                      <th className="px-4 py-3">Code</th>
+                      <th className="px-4 py-3">Faculty</th>
+                      <th className="px-4 py-3">Department</th>
+                      <th className="px-4 py-3">Password</th>
+                      <th className="px-4 py-3 text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#F1F3F9]">
+                    {filteredFaculty.map((f) => (
+                      <tr key={f.id} className="hover:bg-[#F7F8FC]/60">
+                        <td className="px-4 py-3 font-mono text-[#737B90]">{f.employee_code}</td>
+                        <td className="px-4 py-3">
+                          <p className="font-medium text-[#171B2C]">{f.full_name}</p>
+                          <p className="text-[11px] font-mono text-[#737B90]">{f.email}</p>
+                        </td>
+                        <td className="px-4 py-3 text-[#64748B]">{f.department}</td>
+                        <td className="px-4 py-3">
+                          <Badge tone={f.must_change_password ? "warning" : "success"}>
+                            {f.must_change_password ? "TEMP" : "ACTIVE"}
+                          </Badge>
+                        </td>
+                        <td className="px-4 py-3 text-right">
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() =>
+                              handleResetMemberPassword(f.membership_id, f.full_name, f.email)
+                            }
+                          >
+                            <KeyRound className="w-3 h-3" />
+                            Reset Pwd
+                          </Button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </Card>
+        ) : tab === "devices" ? (
+          <div className="space-y-6">
+            <Card className="overflow-hidden">
+              <div className="px-5 py-4 border-b border-[#E8EAF1] flex items-center justify-between">
+                <h2 className="text-sm font-semibold text-[#171B2C]">
+                  Device Replacement Requests
+                </h2>
+                <Badge tone={pendingDevReqs > 0 ? "warning" : "neutral"}>
+                  {pendingDevReqs} pending
+                </Badge>
+              </div>
+              {deviceRequests.length === 0 ? (
+                <EmptyState
+                  icon={Smartphone}
+                  title="No replacement requests"
+                  description="When a student requests a phone replacement, it appears here for approval."
+                />
+              ) : (
+                <div className="divide-y divide-[#F1F3F9]">
+                  {deviceRequests.map((r) => (
+                    <div key={r.id} className="p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                      <div className="space-y-1">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <p className="text-sm font-semibold text-[#171B2C]">{r.student_name}</p>
+                          <span className="text-xs font-mono text-[#737B90]">{r.enrollment_no}</span>
+                          <Badge
+                            tone={
+                              r.status === "APPROVED"
+                                ? "success"
+                                : r.status === "REJECTED"
+                                ? "danger"
+                                : "warning"
+                            }
+                          >
+                            {r.status}
+                          </Badge>
+                        </div>
+                        <p className="text-xs text-[#64748B]">{r.reason}</p>
+                      </div>
+                      {r.status === "PENDING" && (
+                        <div className="flex gap-2 shrink-0">
+                          <Button
+                            size="sm"
+                            variant="success"
+                            onClick={() => handleReviewDeviceRequest(r.id, "APPROVE")}
+                          >
+                            Approve &amp; Revoke Old
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => handleReviewDeviceRequest(r.id, "REJECT")}
+                          >
+                            Reject
+                          </Button>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </Card>
+
+            <Card className="overflow-hidden">
+              <div className="px-5 py-4 border-b border-[#E8EAF1]">
+                <h2 className="text-sm font-semibold text-[#171B2C]">
+                  Registered Devices ({devices.length})
                 </h2>
               </div>
-              {(summary?.low_attendance_students || []).length === 0 ? (
-                <p className="p-5 text-xs text-stone-500">
-                  No students currently fall below the institutional threshold.
-                </p>
+              {devices.length === 0 ? (
+                <EmptyState
+                  icon={Smartphone}
+                  title="No devices registered yet"
+                  description="Student device bindings appear here once enrolled."
+                />
               ) : (
                 <div className="overflow-x-auto">
                   <table className="w-full text-xs text-left">
-                    <thead className="bg-stone-50 border-b border-stone-200 uppercase text-[11px] tracking-wider text-stone-500">
+                    <thead className="bg-[#F7F8FC] border-b border-[#E8EAF1] text-[11px] uppercase text-[#737B90]">
                       <tr>
-                        <th className="px-4 py-2.5">Roll No</th>
-                        <th className="px-4 py-2.5">Student</th>
-                        <th className="px-4 py-2.5">Enrollment</th>
-                        <th className="px-4 py-2.5 text-right">Attendance %</th>
+                        <th className="px-4 py-3">Student</th>
+                        <th className="px-4 py-3">Device ID</th>
+                        <th className="px-4 py-3">Status</th>
+                        <th className="px-4 py-3">Registered</th>
+                        <th className="px-4 py-3 text-right">Action</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-stone-100">
-                      {summary.low_attendance_students.map((s: any, idx: number) => (
-                        <tr key={idx} className="hover:bg-stone-50/70">
-                          <td className="px-4 py-2.5 font-mono text-stone-600 tabular-nums">
-                            {s.roll_no}
+                    <tbody className="divide-y divide-[#F1F3F9]">
+                      {devices.map((d) => (
+                        <tr key={d.id} className="hover:bg-[#F7F8FC]/60">
+                          <td className="px-4 py-3">
+                            <p className="font-medium text-[#171B2C]">{d.student_name}</p>
+                            <p className="text-[11px] font-mono text-[#737B90]">{d.enrollment_no}</p>
                           </td>
-                          <td className="px-4 py-2.5 font-medium text-stone-900">{s.name}</td>
-                          <td className="px-4 py-2.5 font-mono text-stone-500 tabular-nums">
-                            {s.enrollment_no}
+                          <td className="px-4 py-3 font-mono text-[#64748B]">{d.device_token_masked}</td>
+                          <td className="px-4 py-3">
+                            <Badge tone={d.status === "ACTIVE" ? "success" : "neutral"}>
+                              {d.status}
+                            </Badge>
                           </td>
-                          <td className="px-4 py-2.5 text-right font-mono font-semibold text-amber-700 tabular-nums">
-                            {s.percentage}%
+                          <td className="px-4 py-3 font-mono text-[#737B90]">
+                            {d.registered_at?.slice(0, 10) || "—"}
+                          </td>
+                          <td className="px-4 py-3 text-right">
+                            {d.status === "ACTIVE" && d.student_id && (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                onClick={() =>
+                                  setConfirmDeviceReset({ id: d.student_id, name: d.student_name })
+                                }
+                              >
+                                Revoke
+                              </Button>
+                            )}
                           </td>
                         </tr>
                       ))}
@@ -667,291 +1117,289 @@ export default function InstitutionAdminPage() {
                   </table>
                 </div>
               )}
-            </div>
+            </Card>
           </div>
         ) : tab === "onboarding" ? (
           <div className="space-y-6">
             {inviteUrl && (
-              <div className="p-4 rounded-xl bg-blue-50 border border-blue-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="min-w-0">
-                  <p className="text-[11px] font-semibold uppercase tracking-wider text-blue-900">
-                    Generated Invitation Link
-                  </p>
-                  <p className="text-xs font-mono text-stone-800 truncate">{inviteUrl}</p>
+              <Alert tone="info">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="font-semibold">Generated Activation Link</p>
+                    <p className="font-mono text-[11px] truncate">{inviteUrl}</p>
+                  </div>
+                  <Button
+                    size="sm"
+                    onClick={() => handleCopyText(inviteUrl, "Activation link copied")}
+                  >
+                    <Copy className="w-3.5 h-3.5" />
+                    Copy Link
+                  </Button>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => navigator.clipboard.writeText(inviteUrl)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-blue-900 text-xs font-medium text-white shrink-0"
-                >
-                  <Copy className="w-3.5 h-3.5" />
-                  Copy Link
-                </button>
-              </div>
+              </Alert>
             )}
 
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-              <form
-                onSubmit={handleCreateInvite}
-                className="p-5 rounded-xl bg-white border border-stone-200 space-y-3"
-              >
-                <h2 className="font-semibold text-stone-900 text-sm">Send Invitation</h2>
+            <Card className="p-6 space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-base font-semibold text-[#171B2C]">
+                    Create Student, Faculty, or Admin Account
+                  </h2>
+                  <p className="text-xs text-[#737B90] mt-0.5">
+                    Direct mode generates a unique temporary password with mandatory first-login change.
+                  </p>
+                </div>
+                <div className="inline-flex rounded-[10px] p-1 bg-[#F1F3F9] border border-[#E8EAF1]">
+                  {(
+                    [
+                      { id: "direct", label: "Temp Password" },
+                      { id: "invite", label: "Invite Link" },
+                    ] as const
+                  ).map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => setOnboardMode(m.id)}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-medium transition ${
+                        onboardMode === m.id
+                          ? "bg-white text-[#4F46E5] shadow-xs"
+                          : "text-[#64748B]"
+                      }`}
+                    >
+                      {m.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <form onSubmit={handleCreateAccount} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
                 <input
                   type="email"
                   required
-                  value={inviteEmail}
-                  onChange={(e) => setInviteEmail(e.target.value)}
-                  placeholder="user@institution.edu"
-                  className={inputCls}
+                  value={manEmail}
+                  onChange={(e) => setManEmail(e.target.value)}
+                  placeholder="Email address *"
+                  className={fieldInputClass}
                 />
-                <div className="grid grid-cols-2 gap-3">
-                  <input
-                    type="text"
-                    value={inviteName}
-                    onChange={(e) => setInviteName(e.target.value)}
-                    placeholder="Full Name (optional)"
-                    className={inputCls}
-                  />
-                  <select
-                    value={inviteRole}
-                    onChange={(e) => setInviteRole(e.target.value)}
-                    className={inputCls}
-                  >
-                    <option value="STUDENT">STUDENT</option>
-                    <option value="FACULTY">FACULTY</option>
-                    <option value="INSTITUTION_ADMIN">INSTITUTION_ADMIN</option>
-                  </select>
-                </div>
-                <button
-                  type="submit"
-                  className="w-full py-2 rounded-md bg-blue-900 hover:bg-blue-950 text-xs font-medium text-white"
+                <input
+                  type="text"
+                  required
+                  value={manName}
+                  onChange={(e) => setManName(e.target.value)}
+                  placeholder="Full name *"
+                  className={fieldInputClass}
+                />
+                <select
+                  value={manRole}
+                  onChange={(e) => setManRole(e.target.value)}
+                  className={fieldSelectClass}
                 >
-                  Issue Invite Token
-                </button>
-              </form>
+                  <option value="STUDENT">Student</option>
+                  <option value="FACULTY">Faculty</option>
+                  <option value="INSTITUTION_ADMIN">Institution Admin</option>
+                </select>
 
-              <form
-                onSubmit={handleManualCreate}
-                className="p-5 rounded-xl bg-white border border-stone-200 space-y-3"
-              >
-                <h2 className="font-semibold text-stone-900 text-sm">Manual Roster Onboarding</h2>
-                <div className="grid grid-cols-2 gap-3">
-                  <input
-                    type="email"
-                    required
-                    value={manEmail}
-                    onChange={(e) => setManEmail(e.target.value)}
-                    placeholder="Email"
-                    className={inputCls}
-                  />
-                  <input
-                    type="text"
-                    required
-                    value={manName}
-                    onChange={(e) => setManName(e.target.value)}
-                    placeholder="Full Name"
-                    className={inputCls}
-                  />
-                </div>
-                <div className="grid grid-cols-3 gap-2">
-                  <select
-                    value={manRole}
-                    onChange={(e) => setManRole(e.target.value)}
-                    className={inputCls}
-                  >
-                    <option value="STUDENT">STUDENT</option>
-                    <option value="FACULTY">FACULTY</option>
-                    <option value="INSTITUTION_ADMIN">INSTITUTION_ADMIN</option>
-                  </select>
-                  {manRole === "STUDENT" ? (
-                    <>
-                      <input
-                        type="text"
-                        value={manEnrollment}
-                        onChange={(e) => setManEnrollment(e.target.value)}
-                        placeholder="Enrollment No."
-                        className={inputCls}
-                      />
-                      <input
-                        type="text"
-                        value={manRoll}
-                        onChange={(e) => setManRoll(e.target.value)}
-                        placeholder="Roll No."
-                        className={inputCls}
-                      />
-                    </>
-                  ) : (
+                {manRole === "STUDENT" && (
+                  <>
+                    <input
+                      type="text"
+                      value={manEnrollment}
+                      onChange={(e) => setManEnrollment(e.target.value)}
+                      placeholder="Enrollment No."
+                      className={fieldInputClass}
+                    />
+                    <input
+                      type="text"
+                      value={manRoll}
+                      onChange={(e) => setManRoll(e.target.value)}
+                      placeholder="Roll No."
+                      className={fieldInputClass}
+                    />
+                    <select
+                      value={manClassId}
+                      onChange={(e) => setManClassId(e.target.value)}
+                      className={fieldSelectClass}
+                    >
+                      {classes.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name} ({c.code})
+                        </option>
+                      ))}
+                    </select>
+                  </>
+                )}
+                {manRole === "FACULTY" && (
+                  <>
                     <input
                       type="text"
                       value={manEmpCode}
                       onChange={(e) => setManEmpCode(e.target.value)}
                       placeholder="Employee Code"
-                      className={`col-span-2 ${inputCls}`}
+                      className={fieldInputClass}
                     />
-                  )}
+                    <input
+                      type="text"
+                      value={manDept}
+                      onChange={(e) => setManDept(e.target.value)}
+                      placeholder="Department"
+                      className={fieldInputClass}
+                    />
+                  </>
+                )}
+                <div className="sm:col-span-2 lg:col-span-3 flex justify-end">
+                  <Button type="submit" loading={submittingAcct}>
+                    <KeyRound className="w-4 h-4" />
+                    {onboardMode === "direct"
+                      ? "Create Account & Generate Password"
+                      : "Issue Activation Invite"}
+                  </Button>
                 </div>
-                {manRole === "STUDENT" && classes.length > 0 && (
-                  <select
-                    value={manClassId}
-                    onChange={(e) => setManClassId(e.target.value)}
-                    className={inputCls}
-                  >
-                    {classes.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name} ({c.code})
-                      </option>
-                    ))}
-                  </select>
-                )}
-                <button
-                  type="submit"
-                  className="w-full py-2 rounded-md bg-emerald-700 hover:bg-emerald-800 text-xs font-medium text-white"
-                >
-                  Create Profile &amp; Issue Invite
-                </button>
               </form>
-            </div>
+            </Card>
 
-            <div className="rounded-xl bg-white border border-stone-200 overflow-x-auto">
-              <div className="px-4 py-3 border-b border-stone-200 bg-stone-50/70 font-semibold text-xs uppercase tracking-wider text-stone-600">
-                Institution Members ({members.length})
+            <Card className="overflow-hidden">
+              <div className="px-5 py-4 border-b border-[#E8EAF1]">
+                <h2 className="text-sm font-semibold text-[#171B2C]">
+                  Institution Members ({members.length})
+                </h2>
               </div>
-              <table className="w-full text-xs text-left">
-                <thead className="bg-stone-50 border-b border-stone-200 uppercase text-[11px] text-stone-500">
-                  <tr>
-                    <th className="px-4 py-2.5">Name</th>
-                    <th className="px-4 py-2.5">Email</th>
-                    <th className="px-4 py-2.5">Role</th>
-                    <th className="px-4 py-2.5">Status</th>
-                    <th className="px-4 py-2.5 text-right">Action</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-stone-100">
-                  {members.map((m) => (
-                    <tr key={m.membership_id} className="hover:bg-stone-50/70">
-                      <td className="px-4 py-2.5 font-medium text-stone-900">{m.full_name}</td>
-                      <td className="px-4 py-2.5 font-mono text-stone-600">{m.email}</td>
-                      <td className="px-4 py-2.5">
-                        <select
-                          aria-label={`Role for ${m.full_name}`}
-                          value={m.role}
-                          onChange={(e) => handleMemberRoleChange(m.membership_id, e.target.value)}
-                          className="px-2 py-1 rounded bg-white border border-stone-300 text-xs text-stone-800"
-                        >
-                          <option value="STUDENT">STUDENT</option>
-                          <option value="FACULTY">FACULTY</option>
-                          <option value="INSTITUTION_ADMIN">INSTITUTION_ADMIN</option>
-                        </select>
-                      </td>
-                      <td className="px-4 py-2.5 font-mono">
-                        <span
-                          className={`px-2 py-0.5 rounded text-[11px] font-semibold ${m.status === "ACTIVE"
-                              ? "bg-emerald-50 text-emerald-800 border border-emerald-200"
-                              : "bg-red-50 text-red-800 border border-red-200"
-                            }`}
-                        >
-                          {m.status}
-                        </span>
-                      </td>
-                      <td className="px-4 py-2.5 text-right">
-                        <button
-                          type="button"
-                          onClick={() => handleMemberToggleStatus(m.membership_id, m.status)}
-                          className="px-2.5 py-1 rounded border border-stone-300 bg-white hover:bg-stone-50 text-stone-700"
-                        >
-                          {m.status === "ACTIVE" ? "Suspend" : "Reactivate"}
-                        </button>
-                      </td>
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs text-left">
+                  <thead className="bg-[#F7F8FC] border-b border-[#E8EAF1] text-[11px] uppercase text-[#737B90]">
+                    <tr>
+                      <th className="px-4 py-3">Member</th>
+                      <th className="px-4 py-3">Role</th>
+                      <th className="px-4 py-3">Status</th>
+                      <th className="px-4 py-3 text-right">Actions</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                  </thead>
+                  <tbody className="divide-y divide-[#F1F3F9]">
+                    {members.map((m) => (
+                      <tr key={m.membership_id} className="hover:bg-[#F7F8FC]/60">
+                        <td className="px-4 py-3">
+                          <p className="font-medium text-[#171B2C]">{m.full_name}</p>
+                          <p className="text-[11px] font-mono text-[#737B90]">{m.email}</p>
+                        </td>
+                        <td className="px-4 py-3">
+                          <select
+                            aria-label={`Role for ${m.full_name}`}
+                            value={m.role}
+                            onChange={(e) => handleMemberRoleChange(m.membership_id, e.target.value)}
+                            className="px-2 py-1 rounded-lg bg-white border border-[#E8EAF1] text-xs"
+                          >
+                            <option value="STUDENT">STUDENT</option>
+                            <option value="FACULTY">FACULTY</option>
+                            <option value="INSTITUTION_ADMIN">INSTITUTION_ADMIN</option>
+                          </select>
+                        </td>
+                        <td className="px-4 py-3">
+                          <Badge tone={m.status === "ACTIVE" ? "success" : "danger"}>{m.status}</Badge>
+                        </td>
+                        <td className="px-4 py-3 text-right space-x-1.5 whitespace-nowrap">
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() =>
+                              handleResetMemberPassword(m.membership_id, m.full_name, m.email)
+                            }
+                          >
+                            Reset Pwd
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => handleMemberToggleStatus(m.membership_id, m.status)}
+                          >
+                            {m.status === "ACTIVE" ? "Suspend" : "Reactivate"}
+                          </Button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </Card>
 
-            <div className="rounded-xl bg-white border border-stone-200 overflow-x-auto">
-              <div className="px-4 py-3 border-b border-stone-200 bg-stone-50/70 flex flex-wrap items-center justify-between gap-2">
-                <span className="font-semibold text-xs uppercase tracking-wider text-stone-600">
-                  Invitations ({invites.length}) — Users choose their own password via their activation link
-                </span>
-                {invites.some((inv) => inv.status === "PENDING") && (
-                  <button
-                    type="button"
-                    onClick={handleReissueAllPending}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded border border-blue-200 bg-blue-50 hover:bg-blue-100 text-blue-900 text-xs font-medium"
-                  >
-                    <Download className="w-3.5 h-3.5" />
-                    Reissue &amp; Export Pending Links (.csv)
-                  </button>
-                )}
-              </div>
-              <table className="w-full text-xs text-left">
-                <thead className="bg-stone-50 border-b border-stone-200 uppercase text-[11px] text-stone-500">
-                  <tr>
-                    <th className="px-4 py-2.5">Email</th>
-                    <th className="px-4 py-2.5">Role</th>
-                    <th className="px-4 py-2.5">Status</th>
-                    <th className="px-4 py-2.5">Expires</th>
-                    <th className="px-4 py-2.5 text-right">Action</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-stone-100">
-                  {invites.map((inv) => (
-                    <tr key={inv.id}>
-                      <td className="px-4 py-2.5 font-mono text-stone-900">{inv.email}</td>
-                      <td className="px-4 py-2.5 font-mono">{inv.role}</td>
-                      <td className="px-4 py-2.5 font-mono">{inv.status}</td>
-                      <td className="px-4 py-2.5 font-mono text-stone-500">{inv.expires_at}</td>
-                      <td className="px-4 py-2.5 text-right space-x-1.5 whitespace-nowrap">
-                        {(inv.status === "PENDING" || inv.status === "EXPIRED") && (
-                          <button
-                            type="button"
-                            onClick={() => handleReissueInvite(inv.id)}
-                            className="px-2.5 py-1 rounded border border-blue-200 bg-blue-50 hover:bg-blue-100 text-blue-900"
-                          >
-                            Reissue Link
-                          </button>
-                        )}
-                        {inv.status === "PENDING" && (
-                          <button
-                            type="button"
-                            onClick={() => handleRevokeInvite(inv.id)}
-                            className="px-2.5 py-1 rounded border border-red-200 bg-red-50 hover:bg-red-100 text-red-800"
-                          >
-                            Revoke
-                          </button>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+            {invites.length > 0 && (
+              <Card className="overflow-hidden">
+                <div className="px-5 py-4 border-b border-[#E8EAF1]">
+                  <h2 className="text-sm font-semibold text-[#171B2C]">
+                    Invitations ({invites.length})
+                  </h2>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-xs text-left">
+                    <thead className="bg-[#F7F8FC] border-b border-[#E8EAF1] text-[11px] uppercase text-[#737B90]">
+                      <tr>
+                        <th className="px-4 py-3">Email</th>
+                        <th className="px-4 py-3">Role</th>
+                        <th className="px-4 py-3">Status</th>
+                        <th className="px-4 py-3 text-right">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#F1F3F9]">
+                      {invites.map((inv) => (
+                        <tr key={inv.id}>
+                          <td className="px-4 py-3 font-mono text-[#171B2C]">{inv.email}</td>
+                          <td className="px-4 py-3 font-mono text-[#64748B]">{inv.role}</td>
+                          <td className="px-4 py-3">
+                            <Badge tone={inv.status === "ACCEPTED" ? "success" : inv.status === "PENDING" ? "warning" : "neutral"}>
+                              {inv.status}
+                            </Badge>
+                          </td>
+                          <td className="px-4 py-3 text-right space-x-1.5">
+                            {(inv.status === "PENDING" || inv.status === "EXPIRED") && (
+                              <Button size="sm" variant="outline" onClick={() => handleReissueInvite(inv.id)}>
+                                Reissue
+                              </Button>
+                            )}
+                            {inv.status === "PENDING" && (
+                              <Button size="sm" variant="ghost" onClick={() => handleRevokeInvite(inv.id)}>
+                                Revoke
+                              </Button>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </Card>
+            )}
           </div>
         ) : tab === "bulk" ? (
           <div className="space-y-6">
-            <div className="p-6 rounded-xl bg-white border border-stone-200 space-y-4">
-              <div className="flex items-center gap-2">
-                <FileSpreadsheet className="w-4 h-4 text-emerald-700" />
-                <h2 className="font-semibold text-stone-900 text-sm">
+            <Card className="p-6 space-y-5">
+              <div>
+                <h2 className="text-base font-semibold text-[#171B2C]">
                   Bulk CSV / Excel Onboarding
                 </h2>
+                <p className="text-xs text-[#737B90] mt-0.5">
+                  Upload `.csv` or `.xlsx` (max 10 MB). Every newly created account gets a unique
+                  cryptographically secure temporary password.
+                </p>
               </div>
-              <p className="text-xs text-stone-600">
-                Upload a `.csv` or `.xlsx` file to validate column headers and row values before
-                committing idempotent institutional invitations.
-              </p>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <select
                   value={bulkType}
-                  onChange={(e) => setBulkType(e.target.value)}
-                  className={inputCls}
+                  onChange={(e) => setBulkType(e.target.value as any)}
+                  className={fieldSelectClass}
                 >
-                  <option value="STUDENT">STUDENT Roster</option>
-                  <option value="FACULTY">FACULTY Roster</option>
-                  <option value="TIMETABLE">TIMETABLE Entries</option>
+                  <option value="STUDENT">Student Roster</option>
+                  <option value="FACULTY">Faculty Roster</option>
+                  <option value="TIMETABLE">Timetable Slots</option>
                 </select>
-
+                {bulkType !== "TIMETABLE" && (
+                  <select
+                    value={bulkMode}
+                    onChange={(e) => setBulkMode(e.target.value as any)}
+                    className={fieldSelectClass}
+                  >
+                    <option value="direct">Generate Unique Temp Passwords</option>
+                    <option value="invite">Generate Activation Invite Links</option>
+                  </select>
+                )}
                 <input
                   type="file"
                   accept=".csv,.xlsx"
@@ -959,415 +1407,370 @@ export default function InstitutionAdminPage() {
                     setBulkFile(e.target.files?.[0] || null);
                     setBulkPreview(null);
                   }}
-                  className="sm:col-span-2 px-3 py-1.5 rounded-md bg-white border border-stone-300 text-xs text-stone-700"
+                  className={`${fieldInputClass} !py-2 !text-xs`}
                 />
               </div>
 
-              <div className="flex gap-2.5">
-                <button
-                  type="button"
-                  disabled={!bulkFile || bulkLoading}
-                  onClick={handleBulkPreview}
-                  className="px-3.5 py-2 rounded-md border border-stone-300 bg-white hover:bg-stone-50 disabled:opacity-50 text-xs font-medium text-stone-800"
-                >
-                  {bulkLoading ? "Validating..." : "1. Preview & Validate"}
-                </button>
-                <button
-                  type="button"
-                  disabled={!bulkFile || bulkLoading}
-                  onClick={handleBulkCommit}
-                  className="px-3.5 py-2 rounded-md bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-xs font-medium text-white inline-flex items-center gap-1.5"
-                >
-                  <CheckCircle2 className="w-3.5 h-3.5" />
-                  2. Commit Bulk Import
-                </button>
+              <div className="flex flex-wrap gap-2.5">
+                <Button variant="outline" loading={bulkLoading} disabled={!bulkFile} onClick={handleBulkPreview}>
+                  1. Validate File
+                </Button>
+                <Button variant="success" loading={bulkLoading} disabled={!bulkFile} onClick={handleBulkCommit}>
+                  <CheckCircle2 className="w-4 h-4" />
+                  2. Commit Import
+                </Button>
               </div>
 
               {bulkPreview && (
-                <div className="p-4 rounded-lg bg-stone-50 border border-stone-200 space-y-2 text-xs">
-                  <p className="font-semibold text-stone-900 tabular-nums">
-                    Preview: {bulkPreview.total_rows} rows · {bulkPreview.valid_count} valid ·{" "}
-                    {bulkPreview.error_count} errors
+                <div className="p-4 rounded-xl bg-[#F7F8FC] border border-[#E8EAF1] text-xs space-y-2">
+                  <p className="font-semibold text-[#171B2C] tabular-nums">
+                    Preview: {bulkPreview.total_rows} rows ·{" "}
+                    <span className="text-[#16A37A]">{bulkPreview.valid_count} valid</span> ·{" "}
+                    <span className="text-[#DC5555]">{bulkPreview.error_count} errors</span>
                   </p>
                   {bulkPreview.errors?.length > 0 && (
-                    <pre className="text-red-800 overflow-x-auto bg-white p-2 rounded border border-red-200">
-                      {JSON.stringify(bulkPreview.errors.slice(0, 5), null, 2)}
+                    <pre className="p-3 rounded-lg bg-white border border-[#FECACA] text-[#9B2C2C] overflow-x-auto text-[11px]">
+                      {JSON.stringify(bulkPreview.errors.slice(0, 6), null, 2)}
                     </pre>
                   )}
                 </div>
               )}
 
-              {generatedInvites.length > 0 && (
-                <div className="p-4 rounded-lg bg-emerald-50 border border-emerald-200 space-y-3 text-xs">
+              {generatedCreds.length > 0 && (
+                <div className="p-4 rounded-xl bg-[#EEF2FF] border border-[#C7D2FE] space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
-                      <p className="font-semibold text-emerald-950">
-                        Generated Activation Links ({generatedInvites.length})
+                      <p className="text-sm font-semibold text-[#171B2C]">
+                        One-Time Temporary Credentials ({generatedCreds.length})
                       </p>
-                      <p className="text-emerald-800">
-                        SmartAttend has no shared default passwords—share each link so students/faculty set their own password.
+                      <p className="text-xs text-[#64748B]">
+                        Save these now—passwords are hashed in the database and never shown again.
                       </p>
                     </div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const txt = generatedInvites
-                            .map((g) => `${g.full_name || g.email} (${g.role}) - ${g.email}: ${buildInviteLink(g.invite_token)}`)
-                            .join("\n");
-                          navigator.clipboard.writeText(txt);
-                          setMsg(`Copied ${generatedInvites.length} activation links to clipboard.`);
-                        }}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-emerald-700 bg-white hover:bg-emerald-100 text-emerald-900 font-medium"
-                      >
-                        <Copy className="w-3.5 h-3.5" />
-                        Copy All Links
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => downloadInvitesCsv(generatedInvites, "bulk_activation_links")}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-emerald-700 hover:bg-emerald-800 text-white font-medium"
-                      >
-                        <Download className="w-3.5 h-3.5" />
-                        Download All Links (.csv)
-                      </button>
-                    </div>
+                    <Button
+                      size="sm"
+                      onClick={() =>
+                        downloadCsvRows(
+                          ["Full Name", "Email", "Role", "Temporary Password", "Must Change"],
+                          generatedCreds.map((c) => [
+                            c.full_name,
+                            c.email,
+                            c.role,
+                            c.temporary_password || "(Existing Account)",
+                            c.must_change_password ? "YES" : "NO",
+                          ]),
+                          `smartattend_credentials_${new Date().toISOString().slice(0, 10)}.csv`
+                        )
+                      }
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      Download CSV
+                    </Button>
                   </div>
-                  <div className="max-h-52 overflow-y-auto bg-white border border-emerald-200 rounded divide-y divide-stone-100">
-                    {generatedInvites.map((g, i) => {
-                      const url = buildInviteLink(g.invite_token);
-                      return (
-                        <div key={`${g.email}-${i}`} className="px-3 py-2 flex items-center justify-between gap-3">
-                          <div className="min-w-0">
-                            <p className="font-medium text-stone-900 truncate">
-                              {g.full_name || g.email} <span className="font-mono text-stone-500">({g.role})</span>
-                            </p>
-                            <p className="font-mono text-[11px] text-blue-900 truncate">{url}</p>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              navigator.clipboard.writeText(url);
-                              setMsg(`Copied invite link for ${g.email}.`);
-                            }}
-                            className="inline-flex items-center gap-1 px-2 py-1 rounded border border-stone-300 bg-white hover:bg-stone-50 text-stone-700 shrink-0"
+                  <div className="max-h-56 overflow-y-auto bg-white rounded-xl border border-[#E8EAF1] divide-y divide-[#F1F3F9]">
+                    {generatedCreds.map((c, i) => (
+                      <div key={i} className="px-3.5 py-2.5 flex items-center justify-between gap-3 text-xs">
+                        <div className="min-w-0">
+                          <p className="font-medium text-[#171B2C] truncate">
+                            {c.full_name} · <span className="text-[#737B90]">{c.email}</span>
+                          </p>
+                          <p className="font-mono text-[#4F46E5] font-semibold">
+                            {c.temporary_password || "Existing account linked"}
+                          </p>
+                        </div>
+                        {c.temporary_password && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() =>
+                              handleCopyText(`${c.email} | ${c.temporary_password}`, `Copied credentials for ${c.email}`)
+                            }
                           >
                             <Copy className="w-3 h-3" />
                             Copy
-                          </button>
-                        </div>
-                      );
-                    })}
+                          </Button>
+                        )}
+                      </div>
+                    ))}
                   </div>
                 </div>
               )}
-            </div>
 
-            <div className="rounded-xl bg-white border border-stone-200 overflow-x-auto">
-              <div className="px-4 py-3 border-b border-stone-200 bg-stone-50/70 font-semibold text-xs uppercase tracking-wider text-stone-600">
-                Import Job History ({jobs.length})
+              {generatedInvites.length > 0 && (
+                <div className="p-4 rounded-xl bg-[#ECFDF5] border border-[#A7F3D0] space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-sm font-semibold text-[#0F5D46]">
+                      Generated Activation Links ({generatedInvites.length})
+                    </p>
+                    <Button
+                      size="sm"
+                      variant="success"
+                      onClick={() =>
+                        downloadCsvRows(
+                          ["Full Name", "Email", "Role", "Activation Link", "Expires At"],
+                          generatedInvites.map((g) => [
+                            g.full_name || "",
+                            g.email,
+                            g.role,
+                            buildInviteLink(g.invite_token),
+                            g.expires_at,
+                          ]),
+                          `activation_links_${new Date().toISOString().slice(0, 10)}.csv`
+                        )
+                      }
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      Download CSV
+                    </Button>
+                  </div>
+                </div>
+              )}
+            </Card>
+
+            <Card className="overflow-hidden">
+              <div className="px-5 py-4 border-b border-[#E8EAF1]">
+                <h2 className="text-sm font-semibold text-[#171B2C]">Import History</h2>
               </div>
-              <table className="w-full text-xs text-left">
-                <thead className="bg-stone-50 border-b border-stone-200 uppercase text-[11px] text-stone-500">
-                  <tr>
-                    <th className="px-4 py-2.5">File</th>
-                    <th className="px-4 py-2.5">Type</th>
-                    <th className="px-4 py-2.5">Status</th>
-                    <th className="px-4 py-2.5">Created</th>
-                    <th className="px-4 py-2.5">Skipped</th>
-                    <th className="px-4 py-2.5">Errors</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-stone-100 tabular-nums">
-                  {jobs.map((j) => (
-                    <tr key={j.job_id}>
-                      <td className="px-4 py-2.5 font-mono text-stone-900">{j.filename}</td>
-                      <td className="px-4 py-2.5 font-mono">{j.import_type}</td>
-                      <td className="px-4 py-2.5 font-mono">{j.status}</td>
-                      <td className="px-4 py-2.5 font-mono text-emerald-700">{j.success_count}</td>
-                      <td className="px-4 py-2.5 font-mono text-stone-500">{j.skipped_count}</td>
-                      <td className="px-4 py-2.5 font-mono text-red-700">{j.error_count}</td>
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs text-left">
+                  <thead className="bg-[#F7F8FC] border-b border-[#E8EAF1] text-[11px] uppercase text-[#737B90]">
+                    <tr>
+                      <th className="px-4 py-3">File</th>
+                      <th className="px-4 py-3">Type</th>
+                      <th className="px-4 py-3">Status</th>
+                      <th className="px-4 py-3">Success</th>
+                      <th className="px-4 py-3">Skipped</th>
+                      <th className="px-4 py-3">Errors</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                  </thead>
+                  <tbody className="divide-y divide-[#F1F3F9] tabular-nums">
+                    {jobs.map((j) => (
+                      <tr key={j.job_id}>
+                        <td className="px-4 py-3 font-mono text-[#171B2C]">{j.filename}</td>
+                        <td className="px-4 py-3 font-mono text-[#64748B]">{j.import_type}</td>
+                        <td className="px-4 py-3"><Badge tone={j.status === "COMPLETED" ? "success" : "warning"}>{j.status}</Badge></td>
+                        <td className="px-4 py-3 font-mono text-[#16A37A]">{j.success_count}</td>
+                        <td className="px-4 py-3 font-mono text-[#737B90]">{j.skipped_count}</td>
+                        <td className="px-4 py-3 font-mono text-[#DC5555]">{j.error_count}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </Card>
           </div>
         ) : tab === "academics" ? (
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-            <form
-              onSubmit={handleCreateClass}
-              className="p-5 rounded-xl bg-white border border-stone-200 space-y-3"
-            >
-              <h2 className="font-semibold text-stone-900 text-sm">Create Class Cohort</h2>
-              <input
-                type="text"
-                required
-                value={clsName}
-                onChange={(e) => setClsName(e.target.value)}
-                placeholder="Class Name (e.g. CSE-A)"
-                className={inputCls}
-              />
-              <input
-                type="text"
-                required
-                value={clsCode}
-                onChange={(e) => setClsCode(e.target.value)}
-                placeholder="Unique Code (e.g. CSEA-2026)"
-                className={inputCls}
-              />
-              <div className="grid grid-cols-2 gap-2">
-                <input
-                  type="text"
-                  required
-                  value={clsSem}
-                  onChange={(e) => setClsSem(e.target.value)}
-                  placeholder="Semester"
-                  className={inputCls}
-                />
-                <input
-                  type="text"
-                  required
-                  value={clsRoom}
-                  onChange={(e) => setClsRoom(e.target.value)}
-                  placeholder="Room No."
-                  className={inputCls}
-                />
-              </div>
-              <button
-                type="submit"
-                className="w-full py-2 rounded-md bg-blue-900 hover:bg-blue-950 text-xs font-medium text-white"
-              >
-                Add Class
-              </button>
-            </form>
+          <div className="space-y-6">
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+              <Card className="p-5 space-y-3">
+                <h2 className="text-sm font-semibold text-[#171B2C]">Create Class</h2>
+                <form onSubmit={handleCreateClass} className="space-y-3">
+                  <input required value={clsName} onChange={(e) => setClsName(e.target.value)} placeholder="Class Name (e.g. CSE-A)" className={fieldInputClass} />
+                  <input required value={clsCode} onChange={(e) => setClsCode(e.target.value)} placeholder="Code (e.g. CSEA-2026)" className={fieldInputClass} />
+                  <div className="grid grid-cols-2 gap-2">
+                    <input required value={clsSem} onChange={(e) => setClsSem(e.target.value)} placeholder="Semester" className={fieldInputClass} />
+                    <input required value={clsRoom} onChange={(e) => setClsRoom(e.target.value)} placeholder="Room" className={fieldInputClass} />
+                  </div>
+                  <Button type="submit" className="w-full">Add Class</Button>
+                </form>
+              </Card>
 
-            <form
-              onSubmit={handleCreateSubject}
-              className="p-5 rounded-xl bg-white border border-stone-200 space-y-3"
-            >
-              <h2 className="font-semibold text-stone-900 text-sm">Create Subject</h2>
-              <input
-                type="text"
-                required
-                value={subCode}
-                onChange={(e) => setSubCode(e.target.value)}
-                placeholder="Subject Code"
-                className={inputCls}
-              />
-              <input
-                type="text"
-                required
-                value={subName}
-                onChange={(e) => setSubName(e.target.value)}
-                placeholder="Subject Name"
-                className={inputCls}
-              />
-              <select
-                value={subType}
-                onChange={(e) => setSubType(e.target.value)}
-                className={inputCls}
-              >
-                <option value="THEORY">THEORY</option>
-                <option value="LAB">LAB</option>
-              </select>
-              <button
-                type="submit"
-                className="w-full py-2 rounded-md bg-blue-900 hover:bg-blue-950 text-xs font-medium text-white"
-              >
-                Add Subject
-              </button>
-            </form>
+              <Card className="p-5 space-y-3">
+                <h2 className="text-sm font-semibold text-[#171B2C]">Create Subject</h2>
+                <form onSubmit={handleCreateSubject} className="space-y-3">
+                  <input required value={subCode} onChange={(e) => setSubCode(e.target.value)} placeholder="Subject Code" className={fieldInputClass} />
+                  <input required value={subName} onChange={(e) => setSubName(e.target.value)} placeholder="Subject Name" className={fieldInputClass} />
+                  <select value={subType} onChange={(e) => setSubType(e.target.value)} className={fieldSelectClass}>
+                    <option value="THEORY">THEORY</option>
+                    <option value="LABORATORY">LABORATORY</option>
+                  </select>
+                  <Button type="submit" className="w-full">Add Subject</Button>
+                </form>
+              </Card>
 
-            <form
-              onSubmit={handleCreateTimetable}
-              className="p-5 rounded-xl bg-white border border-stone-200 space-y-3"
-            >
-              <h2 className="font-semibold text-stone-900 text-sm">Add Timetable Slot</h2>
-              <select
-                value={ttClassId}
-                onChange={(e) => setTtClassId(e.target.value)}
-                className={inputCls}
-              >
-                {classes.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))}
-              </select>
-              <select
-                value={ttSubjectId}
-                onChange={(e) => setTtSubjectId(e.target.value)}
-                className={inputCls}
-              >
-                {subjects.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.code} · {s.name}
-                  </option>
-                ))}
-              </select>
-              <select
-                value={ttFacultyId}
-                onChange={(e) => setTtFacultyId(e.target.value)}
-                className={inputCls}
-              >
-                {facultyList.map((f) => (
-                  <option key={f.id} value={f.id}>
-                    {f.full_name}
-                  </option>
-                ))}
-              </select>
-              <div className="grid grid-cols-3 gap-2">
-                <select
-                  value={ttDay}
-                  onChange={(e) => setTtDay(Number(e.target.value))}
-                  className={inputCls}
-                >
-                  <option value={0}>Mon</option>
-                  <option value={1}>Tue</option>
-                  <option value={2}>Wed</option>
-                  <option value={3}>Thu</option>
-                  <option value={4}>Fri</option>
-                  <option value={5}>Sat</option>
-                </select>
-                <input
-                  type="text"
-                  value={ttStart}
-                  onChange={(e) => setTtStart(e.target.value)}
-                  className={inputCls}
-                />
-                <input
-                  type="text"
-                  value={ttEnd}
-                  onChange={(e) => setTtEnd(e.target.value)}
-                  className={inputCls}
-                />
+              <Card className="p-5 space-y-3">
+                <h2 className="text-sm font-semibold text-[#171B2C]">Add Timetable Slot</h2>
+                <form onSubmit={handleCreateTimetable} className="space-y-2.5">
+                  <select value={ttClassId} onChange={(e) => setTtClassId(e.target.value)} className={fieldSelectClass}>
+                    {classes.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                  </select>
+                  <select value={ttSubjectId} onChange={(e) => setTtSubjectId(e.target.value)} className={fieldSelectClass}>
+                    {subjects.map((s) => <option key={s.id} value={s.id}>{s.code} · {s.name}</option>)}
+                  </select>
+                  <select value={ttFacultyId} onChange={(e) => setTtFacultyId(e.target.value)} className={fieldSelectClass}>
+                    {facultyList.map((f) => <option key={f.id} value={f.id}>{f.full_name}</option>)}
+                  </select>
+                  <div className="grid grid-cols-3 gap-2">
+                    <select value={ttDay} onChange={(e) => setTtDay(Number(e.target.value))} className={fieldSelectClass}>
+                      {DAY_NAMES.slice(0, 6).map((d, i) => <option key={d} value={i}>{d}</option>)}
+                    </select>
+                    <input value={ttStart} onChange={(e) => setTtStart(e.target.value)} className={fieldInputClass} />
+                    <input value={ttEnd} onChange={(e) => setTtEnd(e.target.value)} className={fieldInputClass} />
+                  </div>
+                  <input value={ttRoom} onChange={(e) => setTtRoom(e.target.value)} placeholder="Room" className={fieldInputClass} />
+                  <Button type="submit" variant="success" className="w-full">Save Slot</Button>
+                </form>
+              </Card>
+            </div>
+
+            <Card className="overflow-hidden">
+              <div className="px-5 py-4 border-b border-[#E8EAF1]">
+                <h2 className="text-sm font-semibold text-[#171B2C]">
+                  Timetable Entries ({timetable.length})
+                </h2>
               </div>
-              <input
-                type="text"
-                value={ttRoom}
-                onChange={(e) => setTtRoom(e.target.value)}
-                placeholder="Room"
-                className={inputCls}
-              />
-              <button
-                type="submit"
-                className="w-full py-2 rounded-md bg-emerald-700 hover:bg-emerald-800 text-xs font-medium text-white"
-              >
-                Create Timetable Entry
-              </button>
-            </form>
+              {timetable.length === 0 ? (
+                <EmptyState icon={Calendar} title="No timetable entries" description="Add slots above or upload a timetable CSV." />
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-xs text-left">
+                    <thead className="bg-[#F7F8FC] border-b border-[#E8EAF1] text-[11px] uppercase text-[#737B90]">
+                      <tr>
+                        <th className="px-4 py-3">Day</th>
+                        <th className="px-4 py-3">Time</th>
+                        <th className="px-4 py-3">Class</th>
+                        <th className="px-4 py-3">Subject</th>
+                        <th className="px-4 py-3">Faculty</th>
+                        <th className="px-4 py-3">Room</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#F1F3F9]">
+                      {timetable.map((t) => (
+                        <tr key={t.id} className="hover:bg-[#F7F8FC]/60">
+                          <td className="px-4 py-3 font-medium text-[#4F46E5]">{DAY_NAMES[t.day_of_week] || t.day_of_week}</td>
+                          <td className="px-4 py-3 font-mono tabular-nums">{t.start_time}–{t.end_time}</td>
+                          <td className="px-4 py-3 text-[#64748B]">{t.class_name}</td>
+                          <td className="px-4 py-3 font-medium text-[#171B2C]">{t.subject_code} · {t.subject_name}</td>
+                          <td className="px-4 py-3 text-[#64748B]">{t.faculty_name}</td>
+                          <td className="px-4 py-3 font-mono text-[#737B90]">{t.room}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </Card>
           </div>
         ) : (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-            <form
-              onSubmit={handleSaveSettings}
-              className="lg:col-span-5 p-6 rounded-xl bg-white border border-stone-200 space-y-4"
-            >
-              <h2 className="font-semibold text-stone-900 text-sm">
-                Institution Branding &amp; Policies
+            <Card className="lg:col-span-5 p-6">
+              <h2 className="text-sm font-semibold text-[#171B2C] mb-4">
+                Institution Branding &amp; Policy
               </h2>
-              <div>
-                <label className="block text-xs font-medium text-stone-700 mb-1">
-                  Academic Year
-                </label>
-                <input
-                  type="text"
-                  value={setYear}
-                  onChange={(e) => setSetYear(e.target.value)}
-                  className={inputCls}
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-stone-700 mb-1">
-                  Minimum Attendance Threshold (%)
-                </label>
-                <input
-                  type="number"
-                  min={0}
-                  max={100}
-                  value={setThreshold}
-                  onChange={(e) => setSetThreshold(Number(e.target.value))}
-                  className={inputCls}
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-stone-700 mb-1">
-                  Default Session Duration (minutes)
-                </label>
-                <input
-                  type="number"
-                  min={1}
-                  max={120}
-                  value={setDuration}
-                  onChange={(e) => setSetDuration(Number(e.target.value))}
-                  className={inputCls}
-                />
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-medium text-stone-700 mb-1">
-                    Primary Color
-                  </label>
-                  <input
-                    type="text"
-                    value={setPrimary}
-                    onChange={(e) => setSetPrimary(e.target.value)}
-                    className={`${inputCls} font-mono`}
-                  />
+              <form onSubmit={handleSaveSettings} className="space-y-4">
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium text-[#171B2C]">Academic Year</label>
+                  <input value={setYear} onChange={(e) => setSetYear(e.target.value)} className={fieldInputClass} />
                 </div>
-                <div>
-                  <label className="block text-xs font-medium text-stone-700 mb-1">
-                    Accent Color
-                  </label>
-                  <input
-                    type="text"
-                    value={setAccent}
-                    onChange={(e) => setSetAccent(e.target.value)}
-                    className={`${inputCls} font-mono`}
-                  />
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium text-[#171B2C]">Min Attendance Threshold (%)</label>
+                  <input type="number" min={0} max={100} value={setThreshold} onChange={(e) => setSetThreshold(Number(e.target.value))} className={fieldInputClass} />
                 </div>
-              </div>
-              <button
-                type="submit"
-                className="w-full py-2 rounded-md bg-blue-900 hover:bg-blue-950 text-xs font-medium text-white"
-              >
-                Save Institution Settings
-              </button>
-            </form>
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium text-[#171B2C]">Default Session Duration (mins)</label>
+                  <input type="number" min={1} max={120} value={setDuration} onChange={(e) => setSetDuration(Number(e.target.value))} className={fieldInputClass} />
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-medium text-[#171B2C]">Primary Color</label>
+                    <input value={setPrimary} onChange={(e) => setSetPrimary(e.target.value)} className={`${fieldInputClass} font-mono`} />
+                  </div>
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-medium text-[#171B2C]">Accent Color</label>
+                    <input value={setAccent} onChange={(e) => setSetAccent(e.target.value)} className={`${fieldInputClass} font-mono`} />
+                  </div>
+                </div>
+                <Button type="submit" className="w-full">Save Settings</Button>
+              </form>
+            </Card>
 
-            <div className="lg:col-span-7 rounded-xl bg-white border border-stone-200 overflow-x-auto">
-              <div className="px-4 py-3 border-b border-stone-200 bg-stone-50/70 font-semibold text-xs uppercase tracking-wider text-stone-600">
-                Institution Audit Trail ({auditLogs.length})
+            <Card className="lg:col-span-7 overflow-hidden">
+              <div className="px-5 py-4 border-b border-[#E8EAF1]">
+                <h2 className="text-sm font-semibold text-[#171B2C]">
+                  Institution Audit Trail ({auditLogs.length})
+                </h2>
               </div>
-              <table className="w-full text-xs text-left">
-                <thead className="bg-stone-50 border-b border-stone-200 uppercase text-[11px] text-stone-500">
-                  <tr>
-                    <th className="px-4 py-2.5">Timestamp</th>
-                    <th className="px-4 py-2.5">Actor</th>
-                    <th className="px-4 py-2.5">Action</th>
-                    <th className="px-4 py-2.5">Details</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-stone-100">
-                  {auditLogs.map((l) => (
-                    <tr key={l.id}>
-                      <td className="px-4 py-2 text-stone-500 font-mono whitespace-nowrap tabular-nums">
-                        {l.timestamp}
-                      </td>
-                      <td className="px-4 py-2 text-stone-900">{l.user_name}</td>
-                      <td className="px-4 py-2 font-mono text-blue-900 font-semibold">
-                        {l.action}
-                      </td>
-                      <td className="px-4 py-2 text-stone-600">{l.details}</td>
+              <div className="overflow-x-auto max-h-[520px]">
+                <table className="w-full text-xs text-left">
+                  <thead className="bg-[#F7F8FC] border-b border-[#E8EAF1] text-[11px] uppercase text-[#737B90]">
+                    <tr>
+                      <th className="px-4 py-3">Time</th>
+                      <th className="px-4 py-3">Actor</th>
+                      <th className="px-4 py-3">Action</th>
+                      <th className="px-4 py-3">Details</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody className="divide-y divide-[#F1F3F9]">
+                    {auditLogs.map((l) => (
+                      <tr key={l.id}>
+                        <td className="px-4 py-2.5 font-mono text-[#737B90] whitespace-nowrap tabular-nums">{l.timestamp}</td>
+                        <td className="px-4 py-2.5 text-[#171B2C]">{l.user_name}</td>
+                        <td className="px-4 py-2.5 font-mono font-semibold text-[#4F46E5]">{l.action}</td>
+                        <td className="px-4 py-2.5 text-[#64748B]">{l.details}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </Card>
+          </div>
+        )}
+      </div>
+
+      {/* One-Time Credential Delivery Modal */}
+      <Modal
+        open={Boolean(credModal)}
+        onClose={() => setCredModal(null)}
+        title="One-Time Account Credentials"
+        subtitle="Share these securely with the user. Passwords are never stored in plaintext or audit logs."
+        maxWidth="max-w-md"
+      >
+        {credModal && (
+          <div className="space-y-4">
+            <Alert tone="warning">{credModal.context || "Mandatory password change required on first login."}</Alert>
+            <div className="p-4 rounded-xl bg-[#F7F8FC] border border-[#E8EAF1] space-y-2 text-xs">
+              <div>
+                <span className="text-[#737B90]">User:</span>{" "}
+                <strong className="text-[#171B2C]">{credModal.full_name}</strong> ({credModal.role})
+              </div>
+              <div>
+                <span className="text-[#737B90]">Email:</span>{" "}
+                <span className="font-mono text-[#171B2C]">{credModal.email}</span>
+              </div>
+              <div>
+                <span className="text-[#737B90] block mb-1">Temporary Password:</span>
+                <div className="px-3 py-2 rounded-lg bg-white border border-[#C7D2FE] font-mono text-base font-semibold text-[#4F46E5] select-all tracking-wider">
+                  {credModal.temporary_password}
+                </div>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2">
+              <Button
+                variant="outline"
+                onClick={() =>
+                  handleCopyText(
+                    `Email: ${credModal.email}\nTemporary Password: ${credModal.temporary_password}\n(You will be prompted to set a new password on first login.)`,
+                    "Credentials copied"
+                  )
+                }
+              >
+                <Copy className="w-3.5 h-3.5" />
+                Copy Credentials
+              </Button>
+              <Button onClick={() => setCredModal(null)}>Done</Button>
             </div>
           </div>
         )}
-      </main>
-    </div>
+      </Modal>
+
+      <ConfirmDialog
+        open={Boolean(confirmDeviceReset)}
+        title="Revoke Trusted Device"
+        message={`Revoke the currently bound device for ${confirmDeviceReset?.name}? They will be allowed to register a replacement phone on next login.`}
+        confirmLabel="Revoke Device"
+        onCancel={() => setConfirmDeviceReset(null)}
+        onConfirm={executeDeviceReset}
+      />
+    </AppShell>
   );
 }

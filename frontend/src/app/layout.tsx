@@ -1,31 +1,33 @@
 import type { Metadata, Viewport } from "next";
-import { Inter, Source_Serif_4, JetBrains_Mono } from "next/font/google";
+import { DM_Sans, Sora, JetBrains_Mono } from "next/font/google";
+import { ToastProvider } from "@/components/ui/Toast";
 import "./globals.css";
 
-const inter = Inter({
+const dmSans = DM_Sans({
   subsets: ["latin"],
+  weight: ["400", "500", "600", "700"],
   variable: "--font-sans",
   display: "swap",
 });
 
-const sourceSerif = Source_Serif_4({
+const sora = Sora({
   subsets: ["latin"],
-  weight: ["400", "500", "600"],
-  variable: "--font-serif",
+  weight: ["400", "500", "600", "700"],
+  variable: "--font-display",
   display: "swap",
-  adjustFontFallback: false,
 });
 
 const jetbrainsMono = JetBrains_Mono({
   subsets: ["latin"],
+  weight: ["400", "500", "600", "700"],
   variable: "--font-mono",
   display: "swap",
 });
 
 export const metadata: Metadata = {
-  title: "SmartAttend — Multi-Institution Academic Attendance",
+  title: "SmartAttend — Multi-Institution Attendance Management SaaS",
   description:
-    "Institutional attendance management with 15-second synchronized classroom verification and trusted-device binding.",
+    "Secure institutional attendance platform featuring 15-second synchronized QR verification, trusted-device binding, and multi-tenant isolation.",
   appleWebApp: {
     capable: true,
     statusBarStyle: "default",
@@ -41,7 +43,7 @@ export const viewport: Viewport = {
   initialScale: 1,
   maximumScale: 5,
   userScalable: true,
-  themeColor: "#F7F7F5",
+  themeColor: "#F7F8FC",
 };
 
 export default function RootLayout({
@@ -52,10 +54,10 @@ export default function RootLayout({
   return (
     <html
       lang="en"
-      className={`${inter.variable} ${sourceSerif.variable} ${jetbrainsMono.variable}`}
+      className={`${dmSans.variable} ${sora.variable} ${jetbrainsMono.variable}`}
     >
-      <body className="min-h-screen bg-[#F7F7F5] text-stone-900 font-sans antialiased selection:bg-blue-900 selection:text-white">
-        {children}
+      <body className="min-h-screen bg-[#F7F8FC] text-[#171B2C] font-sans antialiased selection:bg-[#4F46E5] selection:text-white">
+        <ToastProvider>{children}</ToastProvider>
       </body>
     </html>
   );

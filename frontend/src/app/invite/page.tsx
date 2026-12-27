@@ -4,7 +4,6 @@ import { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import {
-  AlertCircle,
   ArrowLeft,
   ArrowRight,
   Building2,
@@ -12,7 +11,15 @@ import {
   Loader2,
   Mail,
 } from "lucide-react";
-import { API_BASE_URL, formatApiError } from "@/config";
+import { API_BASE_URL, formatApiError, validatePasswordClient } from "@/config";
+import {
+  Alert,
+  Badge,
+  Button,
+  Card,
+  fieldInputClass,
+  PasswordInput,
+} from "@/components/ui/Primitives";
 
 interface VerifiedInvite {
   valid: boolean;
@@ -74,15 +81,24 @@ function InviteAcceptContent() {
   const handleAccept = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!inviteInfo) return;
-    setSubmitting(true);
     setError("");
+
+    if (!inviteInfo.existing_account) {
+      const err = validatePasswordClient(password);
+      if (err) {
+        setError(err);
+        return;
+      }
+    }
+
+    setSubmitting(true);
     try {
       const payload: Record<string, any> = {
         token: tokenInput.trim(),
+        password,
       };
       if (!inviteInfo.existing_account) {
         payload.full_name = fullName.trim();
-        payload.password = password;
       } else if (fullName.trim()) {
         payload.full_name = fullName.trim();
       }
@@ -106,156 +122,147 @@ function InviteAcceptContent() {
   };
 
   return (
-    <div className="min-h-screen bg-[#F7F7F5] text-stone-900 flex items-center justify-center px-4 py-12">
-      <div className="w-full max-w-md space-y-5">
+    <div className="min-h-screen bg-[#F7F8FC] text-[#171B2C] flex items-center justify-center p-4 sm:p-6">
+      <div className="w-full max-w-[460px] space-y-5">
         <Link
           href="/"
-          className="inline-flex items-center gap-1.5 text-xs font-medium text-stone-600 hover:text-stone-900"
+          className="inline-flex items-center gap-1.5 text-xs font-medium text-[#64748B] hover:text-[#171B2C]"
         >
           <ArrowLeft className="w-3.5 h-3.5" />
           Back to SmartAttend
         </Link>
 
-        <div className="space-y-1">
-          <h1 className="font-serif text-3xl font-medium text-stone-950">
-            Accept campus invitation
+        <div className="space-y-1.5">
+          <h1 className="font-heading text-2xl sm:text-3xl font-semibold text-[#171B2C]">
+            Activate invitation
           </h1>
-          <p className="text-sm text-stone-600">
-            Activate your institutional membership with the invite token issued by your administrator.
+          <p className="text-sm text-[#737B90]">
+            Join your institution using the invite token provided by your administrator.
           </p>
         </div>
 
-        <div className="bg-white border border-stone-200 rounded-xl p-6 shadow-sm space-y-5">
-          {error && (
-            <div className="flex items-start gap-2.5 p-3 rounded-lg bg-red-50 border border-red-200 text-red-900 text-xs">
-              <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
-              <span>{error}</span>
-            </div>
-          )}
+        <Card className="p-6 sm:p-7 space-y-5">
+          {error && <Alert tone="danger">{error}</Alert>}
 
           {accepted ? (
-            <div className="space-y-4 py-2">
-              <div className="flex items-start gap-3">
-                <CheckCircle2 className="w-6 h-6 text-emerald-700 shrink-0 mt-0.5" />
+            <div className="space-y-4">
+              <div className="p-4 rounded-xl bg-[#ECFDF5] border border-[#A7F3D0] flex items-start gap-3">
+                <CheckCircle2 className="w-5 h-5 text-[#16A37A] shrink-0 mt-0.5" />
                 <div>
-                  <h2 className="text-base font-semibold text-stone-900">
+                  <h2 className="text-sm font-semibold text-[#0F5D46]">
                     Membership Activated
                   </h2>
-                  <p className="text-sm text-stone-600 mt-1">
+                  <p className="text-xs text-[#0F5D46]/90 mt-1">
                     You are now active at{" "}
-                    <span className="font-semibold text-stone-900">
-                      {inviteInfo?.institution_name}
-                    </span>{" "}
-                    as <span className="font-mono font-semibold text-blue-900">{inviteInfo?.role}</span>.
+                    <span className="font-semibold">{inviteInfo?.institution_name}</span> as{" "}
+                    <span className="font-mono font-semibold">{inviteInfo?.role}</span>.
                   </p>
                 </div>
               </div>
               <Link
                 href={`/login?institution=${encodeURIComponent(inviteInfo?.institution_slug || "")}`}
-                className="w-full py-2.5 rounded-md bg-blue-900 hover:bg-blue-950 text-white text-sm font-medium inline-flex items-center justify-center gap-2 transition"
+                className="block"
               >
-                Continue to Sign In
-                <ArrowRight className="w-4 h-4" />
+                <Button size="lg" className="w-full">
+                  Continue to Sign In
+                  <ArrowRight className="w-4 h-4" />
+                </Button>
               </Link>
             </div>
           ) : (
             <>
               <div className="space-y-1.5">
-                <label className="block text-xs font-medium text-stone-700">
+                <label htmlFor="inv-token" className="block text-xs font-medium text-[#171B2C]">
                   Invitation Token
                 </label>
                 <div className="flex gap-2">
                   <input
+                    id="inv-token"
                     type="text"
                     value={tokenInput}
                     onChange={(e) => setTokenInput(e.target.value)}
                     placeholder="Paste inv_... token"
-                    className="flex-1 px-3 py-2 rounded-md bg-white border border-stone-300 text-sm font-mono text-stone-900 focus:outline-none focus:border-blue-900"
+                    className={`${fieldInputClass} font-mono`}
                   />
-                  <button
+                  <Button
                     type="button"
-                    disabled={verifying || !tokenInput.trim()}
+                    variant="outline"
+                    loading={verifying}
+                    disabled={!tokenInput.trim()}
                     onClick={() => verifyToken(tokenInput)}
-                    className="px-3.5 py-2 rounded-md bg-stone-100 hover:bg-stone-200 border border-stone-300 disabled:opacity-50 text-xs font-medium text-stone-800 transition"
                   >
-                    {verifying ? "Checking..." : "Verify"}
-                  </button>
+                    Verify
+                  </Button>
                 </div>
               </div>
 
               {inviteInfo && (
-                <form onSubmit={handleAccept} className="space-y-4 pt-4 border-t border-stone-200">
-                  <div className="p-3.5 rounded-lg bg-stone-50 border border-stone-200 space-y-1.5 text-sm">
-                    <div className="flex items-center gap-2 font-semibold text-stone-900">
-                      <Building2 className="w-4 h-4 text-blue-900" />
-                      <span>{inviteInfo.institution_name}</span>
+                <form onSubmit={handleAccept} className="space-y-4 pt-4 border-t border-[#E8EAF1]">
+                  <div className="p-3.5 rounded-xl bg-[#F7F8FC] border border-[#E8EAF1] space-y-1.5 text-sm">
+                    <div className="flex items-center gap-2 font-semibold text-[#171B2C]">
+                      <Building2 className="w-4 h-4 text-[#4F46E5]" />
+                      <span className="truncate">{inviteInfo.institution_name}</span>
                     </div>
-                    <div className="flex items-center gap-2 text-xs text-stone-600">
-                      <Mail className="w-3.5 h-3.5 text-stone-400" />
-                      <span>{inviteInfo.email}</span>
-                      <span className="ml-auto px-2 py-0.5 rounded bg-white border border-stone-200 font-mono text-[11px] font-semibold text-blue-900">
-                        {inviteInfo.role}
-                      </span>
+                    <div className="flex items-center gap-2 text-xs text-[#737B90]">
+                      <Mail className="w-3.5 h-3.5 shrink-0" />
+                      <span className="truncate">{inviteInfo.email}</span>
+                      <Badge tone="primary" className="ml-auto">
+                        {inviteInfo.role.replace(/_/g, " ")}
+                      </Badge>
                     </div>
                   </div>
 
                   {!inviteInfo.existing_account ? (
                     <>
-                      <div>
-                        <label className="block text-xs font-medium text-stone-700 mb-1">
+                      <div className="space-y-1.5">
+                        <label htmlFor="inv-name" className="block text-xs font-medium text-[#171B2C]">
                           Full Name
                         </label>
                         <input
+                          id="inv-name"
                           type="text"
                           required
                           value={fullName}
                           onChange={(e) => setFullName(e.target.value)}
                           placeholder="Your full name"
-                          className="w-full px-3 py-2 rounded-md bg-white border border-stone-300 text-sm text-stone-900 focus:outline-none focus:border-blue-900"
+                          className={fieldInputClass}
                         />
                       </div>
-                      <div>
-                        <label className="block text-xs font-medium text-stone-700 mb-1">
-                          Create Password <span className="text-stone-400">(min 8 chars)</span>
-                        </label>
-                        <input
-                          type="password"
-                          required
-                          minLength={8}
-                          value={password}
-                          onChange={(e) => setPassword(e.target.value)}
-                          placeholder="Create a strong password"
-                          className="w-full px-3 py-2 rounded-md bg-white border border-stone-300 text-sm text-stone-900 focus:outline-none focus:border-blue-900"
-                        />
-                      </div>
+                      <PasswordInput
+                        id="inv-pwd"
+                        label="Create Password"
+                        required
+                        minLength={8}
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        placeholder="8+ chars, upper, lower, digit, symbol"
+                      />
                     </>
                   ) : (
-                    <div className="p-3 rounded-lg bg-blue-50 border border-blue-200 text-xs text-blue-950">
-                      This email already holds a SmartAttend account. Accepting will link{" "}
-                      <span className="font-semibold">{inviteInfo.institution_name}</span> to your
-                      existing credentials.
-                    </div>
+                    <>
+                      <Alert tone="info">
+                        This email already has a SmartAttend account. Enter your existing password
+                        to link <strong>{inviteInfo.institution_name}</strong>.
+                      </Alert>
+                      <PasswordInput
+                        id="inv-existing-pwd"
+                        label="Existing Account Password"
+                        required
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        placeholder="Enter your existing password"
+                      />
+                    </>
                   )}
 
-                  <button
-                    type="submit"
-                    disabled={submitting}
-                    className="w-full py-2.5 rounded-md bg-blue-900 hover:bg-blue-950 disabled:opacity-60 text-white text-sm font-medium flex items-center justify-center gap-2 transition"
-                  >
-                    {submitting ? (
-                      <>
-                        <Loader2 className="w-4 h-4 animate-spin" />
-                        Activating...
-                      </>
-                    ) : (
-                      "Accept & Activate Membership"
-                    )}
-                  </button>
+                  <Button type="submit" loading={submitting} size="lg" className="w-full">
+                    {submitting ? "Activating..." : "Accept & Activate Membership"}
+                  </Button>
                 </form>
               )}
             </>
           )}
-        </div>
+        </Card>
       </div>
     </div>
   );
@@ -265,8 +272,8 @@ export default function InvitePage() {
   return (
     <Suspense
       fallback={
-        <div className="min-h-screen bg-[#F7F7F5] text-stone-500 flex items-center justify-center">
-          <Loader2 className="w-5 h-5 animate-spin text-blue-900" />
+        <div className="min-h-screen bg-[#F7F8FC] flex items-center justify-center">
+          <Loader2 className="w-5 h-5 animate-spin text-[#4F46E5]" />
         </div>
       }
     >

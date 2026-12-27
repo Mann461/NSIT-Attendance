@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { Download, FileSpreadsheet } from "lucide-react";
 import { downloadSubjectAttendanceReport } from "@/config";
+import { Button, Card, fieldSelectClass } from "@/components/ui/Primitives";
 
 interface ClassOption {
   id: number;
@@ -70,25 +71,27 @@ export default function SubjectReportExportBar({
   };
 
   return (
-    <div className="bg-white border border-stone-200 rounded-xl p-4 sm:p-5 flex flex-col lg:flex-row lg:items-end justify-between gap-4">
+    <Card className="p-4 sm:p-5 flex flex-col lg:flex-row lg:items-end justify-between gap-4">
       <div className="space-y-1">
-        <div className="flex items-center gap-2 text-sm font-semibold text-stone-900">
-          <FileSpreadsheet className="w-4 h-4 text-emerald-700" />
-          Subject-Wise Attendance Sheet Export
+        <div className="flex items-center gap-2 text-sm font-semibold text-[#171B2C]">
+          <div className="w-7 h-7 rounded-lg bg-[#ECFDF5] text-[#16A37A] flex items-center justify-center">
+            <FileSpreadsheet className="w-4 h-4" />
+          </div>
+          Subject-Wise Attendance Export
         </div>
-        <p className="text-xs text-stone-500">
-          Select a class cohort and subject to download the full lecture-by-lecture matrix as Excel (.xlsx) or CSV.
+        <p className="text-xs text-[#737B90]">
+          Download the full lecture-by-lecture matrix as Excel (.xlsx) or sanitized CSV.
         </p>
       </div>
 
       <div className="flex flex-wrap items-end gap-2.5">
-        <div>
-          <label className="block text-[11px] font-medium text-stone-600 mb-1">Class</label>
+        <div className="min-w-[150px]">
+          <label className="block text-[11px] font-medium text-[#737B90] mb-1">Class</label>
           <select
             aria-label="Export class"
             value={selectedClassId}
             onChange={(e) => setSelectedClassId(e.target.value)}
-            className="px-2.5 py-1.5 rounded-md bg-white border border-stone-300 text-xs text-stone-800 min-w-[140px]"
+            className={`${fieldSelectClass} !py-2 !text-xs`}
           >
             {classes.length === 0 ? (
               <option value="">Default class</option>
@@ -102,13 +105,13 @@ export default function SubjectReportExportBar({
           </select>
         </div>
 
-        <div>
-          <label className="block text-[11px] font-medium text-stone-600 mb-1">Subject</label>
+        <div className="min-w-[200px]">
+          <label className="block text-[11px] font-medium text-[#737B90] mb-1">Subject</label>
           <select
             aria-label="Export subject"
             value={selectedSubjectId}
             onChange={(e) => setSelectedSubjectId(e.target.value)}
-            className="px-2.5 py-1.5 rounded-md bg-white border border-stone-300 text-xs text-stone-800 min-w-[190px]"
+            className={`${fieldSelectClass} !py-2 !text-xs`}
           >
             {subjects.length === 0 ? (
               <option value="">Default subject</option>
@@ -122,26 +125,28 @@ export default function SubjectReportExportBar({
           </select>
         </div>
 
-        <button
-          type="button"
+        <Button
+          variant="success"
+          size="sm"
+          loading={downloading === "excel"}
           disabled={downloading !== null}
           onClick={() => handleExport("excel")}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-xs font-medium text-white"
         >
           <Download className="w-3.5 h-3.5" />
-          {downloading === "excel" ? "Exporting..." : "Download Excel (.xlsx)"}
-        </button>
+          Excel (.xlsx)
+        </Button>
 
-        <button
-          type="button"
+        <Button
+          variant="outline"
+          size="sm"
+          loading={downloading === "csv"}
           disabled={downloading !== null}
           onClick={() => handleExport("csv")}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-white hover:bg-stone-50 border border-stone-300 disabled:opacity-50 text-xs font-medium text-stone-700"
         >
           <Download className="w-3.5 h-3.5" />
-          {downloading === "csv" ? "Exporting..." : "Download CSV"}
-        </button>
+          CSV
+        </Button>
       </div>
-    </div>
+    </Card>
   );
 }

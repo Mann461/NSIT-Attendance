@@ -3,7 +3,7 @@
 import { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { AlertCircle, ArrowRight, Building2, Loader2 } from "lucide-react";
+import { ArrowRight, Building2, Loader2, ShieldCheck } from "lucide-react";
 import {
   API_BASE_URL,
   formatApiError,
@@ -11,6 +11,13 @@ import {
   resolveHomeRoute,
   saveAuthSession,
 } from "@/config";
+import {
+  Alert,
+  Button,
+  Card,
+  fieldInputClass,
+  PasswordInput,
+} from "@/components/ui/Primitives";
 
 function LoginForm() {
   const router = useRouter();
@@ -37,7 +44,11 @@ function LoginForm() {
     }
   }, [initialSlug]);
 
-  const completeNavigation = (user: any) => {
+  const completeNavigation = (user: any, mustChange?: boolean) => {
+    if (mustChange || user?.must_change_password) {
+      router.push("/change-password");
+      return;
+    }
     if (redirectTarget && redirectTarget.startsWith("/")) {
       router.push(redirectTarget);
     } else {
@@ -79,9 +90,9 @@ function LoginForm() {
       }
 
       saveAuthSession(data);
-      completeNavigation(data.user);
+      completeNavigation(data.user, data.must_change_password);
     } catch {
-      setError("Unable to reach the authentication server. Please verify backend status.");
+      setError("Unable to reach the authentication server. Please try again.");
     } finally {
       setLoading(false);
     }
@@ -107,7 +118,7 @@ function LoginForm() {
         return;
       }
       saveAuthSession(data);
-      completeNavigation(data.user);
+      completeNavigation(data.user, data.must_change_password);
     } catch {
       setError("Unable to complete institution selection.");
     } finally {
@@ -116,32 +127,29 @@ function LoginForm() {
   };
 
   return (
-    <div className="min-h-screen bg-[#F7F7F5] text-stone-900 flex flex-col justify-center items-center px-4 py-12">
-      <div className="w-full max-w-md space-y-6">
-        <div className="space-y-1.5">
-          <Link href="/" className="inline-flex items-center gap-2 text-stone-900 font-semibold text-sm">
-            <span className="w-6 h-6 rounded bg-blue-900 text-white flex items-center justify-center font-serif text-xs font-bold">
+    <div className="min-h-screen bg-[#F7F8FC] text-[#171B2C] flex items-center justify-center p-4 sm:p-6">
+      <div className="w-full max-w-[440px] space-y-6">
+        <div className="text-center space-y-2">
+          <Link href="/" className="inline-flex items-center gap-2.5">
+            <div className="w-9 h-9 rounded-xl bg-[#4F46E5] text-white flex items-center justify-center font-heading font-bold text-sm shadow-sm">
               S
+            </div>
+            <span className="font-heading font-semibold text-lg tracking-tight text-[#171B2C]">
+              SmartAttend
             </span>
-            SmartAttend
           </Link>
-          <h1 className="font-serif text-3xl font-medium text-stone-950 pt-2">
-            {selectionToken ? "Choose your institution" : "Sign in to your portal"}
+          <h1 className="font-heading text-2xl sm:text-[28px] font-semibold tracking-tight text-[#171B2C] pt-2">
+            {selectionToken ? "Select campus workspace" : "Welcome back"}
           </h1>
-          <p className="text-sm text-stone-600">
+          <p className="text-sm text-[#737B90]">
             {selectionToken
-              ? `Signed in${userName ? ` as ${userName}` : ""}. Select which campus workspace to open.`
-              : "Enter your institutional email address or campus enrollment number."}
+              ? `Signed in${userName ? ` as ${userName}` : ""}. Choose which institution to open.`
+              : "Sign in with your institutional email or enrollment number."}
           </p>
         </div>
 
-        <div className="bg-white border border-stone-200 rounded-xl p-6 shadow-sm space-y-5">
-          {error && (
-            <div className="flex items-start gap-2.5 p-3 rounded-lg bg-red-50 border border-red-200 text-red-900 text-xs leading-relaxed">
-              <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
-              <span>{error}</span>
-            </div>
-          )}
+        <Card className="p-6 sm:p-7 space-y-5">
+          {error && <Alert tone="danger">{error}</Alert>}
 
           {selectionToken ? (
             <div className="space-y-2.5">
@@ -151,22 +159,22 @@ function LoginForm() {
                   type="button"
                   disabled={loading}
                   onClick={() => handleSelectInstitution(m.institution_id)}
-                  className="w-full text-left p-3.5 rounded-lg bg-white border border-stone-200 hover:border-blue-900 hover:bg-stone-50 transition flex items-center justify-between gap-3"
+                  className="w-full text-left p-3.5 rounded-xl bg-white border border-[#E8EAF1] hover:border-[#4F46E5] hover:bg-[#EEF2FF]/40 transition flex items-center justify-between gap-3"
                 >
                   <div className="flex items-center gap-3 min-w-0">
-                    <div className="w-9 h-9 rounded-md bg-stone-100 border border-stone-200 flex items-center justify-center text-stone-700 shrink-0">
+                    <div className="w-9 h-9 rounded-lg bg-[#EEF2FF] text-[#4F46E5] flex items-center justify-center shrink-0">
                       <Building2 className="w-4 h-4" />
                     </div>
                     <div className="min-w-0">
-                      <p className="font-semibold text-sm text-stone-900 truncate">
+                      <p className="font-semibold text-sm text-[#171B2C] truncate">
                         {m.institution_name}
                       </p>
-                      <p className="text-xs text-stone-500">
-                        {m.role} · <span className="font-mono">@{m.institution_slug}</span>
+                      <p className="text-xs text-[#737B90]">
+                        {m.role.replace(/_/g, " ")} · <span className="font-mono">@{m.institution_slug}</span>
                       </p>
                     </div>
                   </div>
-                  <ArrowRight className="w-4 h-4 text-stone-400 shrink-0" />
+                  <ArrowRight className="w-4 h-4 text-[#4F46E5] shrink-0" />
                 </button>
               ))}
 
@@ -177,93 +185,96 @@ function LoginForm() {
                   setMemberships([]);
                   setError("");
                 }}
-                className="w-full pt-2 text-xs font-medium text-stone-500 hover:text-stone-800 transition"
+                className="w-full pt-2 text-xs font-medium text-[#737B90] hover:text-[#171B2C] transition"
               >
                 Sign in with a different account
               </button>
             </div>
           ) : (
             <form onSubmit={handleLogin} className="space-y-4">
-              <div>
-                <label className="block text-xs font-medium text-stone-700 mb-1">
+              <div className="space-y-1.5">
+                <label htmlFor="login-identifier" className="block text-xs font-medium text-[#171B2C]">
                   Email or Enrollment No.
                 </label>
                 <input
+                  id="login-identifier"
                   type="text"
+                  autoComplete="username"
                   required
                   value={emailOrEnrollment}
                   onChange={(e) => setEmailOrEnrollment(e.target.value)}
                   placeholder="name@college.edu"
-                  className="w-full px-3 py-2 rounded-md bg-white border border-stone-300 text-sm text-stone-900 placeholder:text-stone-400 focus:outline-none focus:border-blue-900 focus:ring-1 focus:ring-blue-900"
+                  className={fieldInputClass}
                 />
               </div>
 
-              <div>
-                <label className="block text-xs font-medium text-stone-700 mb-1">
-                  Password
-                </label>
-                <input
-                  type="password"
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <label htmlFor="login-password" className="text-xs font-medium text-[#171B2C]">
+                    Password
+                  </label>
+                  <Link
+                    href="/forgot-password"
+                    className="text-xs font-medium text-[#4F46E5] hover:underline"
+                  >
+                    Forgot password?
+                  </Link>
+                </div>
+                <PasswordInput
+                  id="login-password"
+                  autoComplete="current-password"
                   required
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  placeholder="••••••••"
-                  className="w-full px-3 py-2 rounded-md bg-white border border-stone-300 text-sm text-stone-900 placeholder:text-stone-400 focus:outline-none focus:border-blue-900 focus:ring-1 focus:ring-blue-900"
+                  placeholder="Enter your password"
                 />
               </div>
 
               {showAdvancedSlug ? (
-                <div>
-                  <label className="block text-xs font-medium text-stone-700 mb-1">
-                    Institution Slug <span className="text-stone-400 font-normal">(optional)</span>
+                <div className="space-y-1.5">
+                  <label htmlFor="login-slug" className="block text-xs font-medium text-[#171B2C]">
+                    Institution Slug <span className="text-[#737B90] font-normal">(optional)</span>
                   </label>
                   <input
+                    id="login-slug"
                     type="text"
                     value={institutionSlug}
                     onChange={(e) => setInstitutionSlug(e.target.value)}
                     placeholder="e.g. nsit-ifscs"
-                    className="w-full px-3 py-2 rounded-md bg-white border border-stone-300 text-sm font-mono text-stone-900 placeholder:text-stone-400 focus:outline-none focus:border-blue-900 focus:ring-1 focus:ring-blue-900"
+                    className={`${fieldInputClass} font-mono`}
                   />
                 </div>
               ) : (
                 <button
                   type="button"
                   onClick={() => setShowAdvancedSlug(true)}
-                  className="text-xs text-blue-900 hover:underline font-medium"
+                  className="text-xs font-medium text-[#64748B] hover:text-[#4F46E5] transition"
                 >
-                  Specify institution slug
+                  + Specify institution slug
                 </button>
               )}
 
-              <button
-                type="submit"
-                disabled={loading}
-                className="w-full py-2.5 rounded-md bg-blue-900 hover:bg-blue-950 disabled:opacity-60 text-white text-sm font-medium flex items-center justify-center gap-2 transition"
-              >
-                {loading ? (
-                  <>
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                    Signing in...
-                  </>
-                ) : (
-                  <>
-                    Continue
-                    <ArrowRight className="w-4 h-4" />
-                  </>
-                )}
-              </button>
+              <Button type="submit" loading={loading} size="lg" className="w-full">
+                {loading ? "Signing in..." : "Sign in"}
+                {!loading && <ArrowRight className="w-4 h-4" />}
+              </Button>
             </form>
           )}
-        </div>
+        </Card>
 
-        <div className="flex items-center justify-between text-xs text-stone-600">
-          <Link href="/invite" className="hover:text-stone-900 underline underline-offset-2">
+        <div className="flex items-center justify-between text-xs text-[#64748B] px-1">
+          <Link href="/invite" className="hover:text-[#4F46E5] font-medium transition">
             Activate an invitation
           </Link>
-          <Link href="/register-institution" className="hover:text-stone-900 underline underline-offset-2">
+          <Link href="/register-institution" className="hover:text-[#4F46E5] font-medium transition">
             Register an institution
           </Link>
         </div>
+
+        <p className="text-center text-[11px] text-[#737B90] inline-flex w-full items-center justify-center gap-1.5">
+          <ShieldCheck className="w-3.5 h-3.5 text-[#16A37A]" />
+          Protected by encrypted sessions &amp; tenant isolation
+        </p>
       </div>
     </div>
   );
@@ -273,8 +284,8 @@ export default function LoginPage() {
   return (
     <Suspense
       fallback={
-        <div className="min-h-screen bg-[#F7F7F5] text-stone-500 flex items-center justify-center">
-          <Loader2 className="w-5 h-5 animate-spin text-blue-900" />
+        <div className="min-h-screen bg-[#F7F8FC] flex items-center justify-center">
+          <Loader2 className="w-5 h-5 animate-spin text-[#4F46E5]" />
         </div>
       }
     >

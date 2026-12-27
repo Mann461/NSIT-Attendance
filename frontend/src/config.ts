@@ -32,6 +32,7 @@ export interface AuthUser {
   role: string;
   is_platform_admin: boolean;
   email_verified: boolean;
+  must_change_password?: boolean;
   active_institution?: InstitutionSummary | null;
   active_role?: string | null;
   memberships: MembershipSummary[];
@@ -40,7 +41,7 @@ export interface AuthUser {
     roll_no: string;
     enrollment_no: string;
     class_id: number;
-    device_bound: boolean;
+    device_bound?: boolean;
   } | null;
   faculty_profile?: {
     id: number;
@@ -55,6 +56,99 @@ export const getWsUrl = (sessionId: number | string) => {
   const host = API_BASE_URL.replace(/^https?:\/\//, "");
   return `${wsProtocol}://${host}/ws/attendance/${sessionId}`;
 };
+
+/** Returns current date in IST (Asia/Kolkata, YYYY-MM-DD) to match backend schedule authority. */
+export function getIstDateISO(date: Date = new Date()): string {
+  try {
+    return new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Kolkata",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).format(date);
+  } catch {
+    const istMs = date.getTime() + 5.5 * 60 * 60 * 1000;
+    return new Date(istMs).toISOString().slice(0, 10);
+  }
+}
+
+/** Neutralizes spreadsheet formula injection in client-side CSV exports. */
+export function sanitizeCsvCell(value: unknown): string {
+  const s = String(value ?? "");
+  const safe = s && ["=", "+", "-", "@", "\t", "\r"].includes(s[0]) ? `'${s}` : s;
+  return `"${safe.replace(/"/g, '""')}"`;
+}
+
+// --- Scoped Trusted Device Credential Storage ---
+const DEVICE_CREDS_MAP_KEY = "smartattend_device_creds_v2";
+
+function _deviceScopeKey(userId?: number | null, institutionId?: number | string | null): string | null {
+  if (!userId || !institutionId) return null;
+  return `${userId}:${institutionId}`;
+}
+
+export function saveDeviceCredentials(
+  token: string,
+  secret: string,
+  userId?: number | null,
+  institutionId?: number | string | null
+) {
+  if (typeof window === "undefined") return;
+  try {
+    const key = _deviceScopeKey(userId, institutionId);
+    if (key) {
+      const raw = localStorage.getItem(DEVICE_CREDS_MAP_KEY);
+      const map = raw ? (JSON.parse(raw) as Record<string, { token: string; secret: string }>) : {};
+      map[key] = { token, secret };
+      localStorage.setItem(DEVICE_CREDS_MAP_KEY, JSON.stringify(map));
+    }
+    // Keep physical device marker so another account cannot silently claim the same browser
+    localStorage.setItem("smartattend_physical_device_token", token);
+    // Keep legacy keys synced only for the most recently enrolled user on this browser
+    localStorage.setItem("smartattend_device_token", token);
+    localStorage.setItem("smartattend_device_secret", secret);
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export function getDeviceCredentials(
+  userId?: number | null,
+  institutionId?: number | string | null
+): { token: string | null; secret: string | null; physicalToken: string | null } {
+  if (typeof window === "undefined") {
+    return { token: null, secret: null, physicalToken: null };
+  }
+  const physicalToken =
+    localStorage.getItem("smartattend_physical_device_token") ||
+    localStorage.getItem("smartattend_device_token");
+
+  const key = _deviceScopeKey(userId, institutionId);
+  if (key) {
+    try {
+      const raw = localStorage.getItem(DEVICE_CREDS_MAP_KEY);
+      if (raw) {
+        const map = JSON.parse(raw) as Record<string, { token: string; secret: string }>;
+        if (map[key]?.token) {
+          return {
+            token: map[key].token,
+            secret: map[key].secret || null,
+            physicalToken,
+          };
+        }
+        // Scoped map exists for this browser but not for this user/institution -> do not leak another user's secret
+        return { token: null, secret: null, physicalToken };
+      }
+    } catch {
+      // fall through to legacy lookup
+    }
+  }
+  return {
+    token: localStorage.getItem("smartattend_device_token"),
+    secret: localStorage.getItem("smartattend_device_secret"),
+    physicalToken,
+  };
+}
 
 export function saveAuthSession(data: {
   access_token?: string;
@@ -72,6 +166,8 @@ export function saveAuthSession(data: {
     localStorage.setItem("user", JSON.stringify(data.user));
     if (data.user.active_institution?.id) {
       localStorage.setItem("active_institution_id", String(data.user.active_institution.id));
+    } else {
+      localStorage.removeItem("active_institution_id");
     }
   }
 }
@@ -82,6 +178,7 @@ export function clearAuthSession() {
   localStorage.removeItem("refresh_token");
   localStorage.removeItem("user");
   localStorage.removeItem("active_institution_id");
+  // Deliberately DO NOT clear smartattend_device_creds_v2 so trusted devices survive logout/login!
 }
 
 export function getStoredUser(): AuthUser | null {
@@ -105,6 +202,7 @@ export function getActiveInstitutionId(): string | null {
 
 export function resolveHomeRoute(user: AuthUser | null): string {
   if (!user) return "/login";
+  if (user.must_change_password) return "/change-password";
   const role = (user.active_role || user.role || "").toUpperCase();
   if (role === "PLATFORM_ADMIN" || (user.is_platform_admin && !user.active_institution)) {
     return "/platform";
@@ -176,7 +274,7 @@ export async function fetchWithAuth(
 
 export function formatApiError(detail: unknown, fallback = "Request failed."): string {
   if (typeof detail === "string" && detail.trim()) {
-    return detail;
+    return detail.replace(/^PASSWORD_CHANGE_REQUIRED:\s*/i, "");
   }
   if (Array.isArray(detail)) {
     const msgs = detail
@@ -203,6 +301,15 @@ export function formatApiError(detail: unknown, fallback = "Request failed."): s
     return JSON.stringify(detail);
   }
   return fallback;
+}
+
+export function validatePasswordClient(pwd: string): string | null {
+  if (!pwd || pwd.length < 8) return "At least 8 characters required";
+  if (!/[A-Z]/.test(pwd)) return "Include at least one uppercase letter";
+  if (!/[a-z]/.test(pwd)) return "Include at least one lowercase letter";
+  if (!/[0-9]/.test(pwd)) return "Include at least one number";
+  if (!/[^A-Za-z0-9]/.test(pwd)) return "Include at least one special character";
+  return null;
 }
 
 export async function downloadSubjectAttendanceReport(

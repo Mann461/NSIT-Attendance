@@ -1,31 +1,64 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
+  BookOpen,
+  Calendar,
   Camera,
   CheckCircle2,
+  Clock,
+  History,
+  LayoutDashboard,
   Loader2,
   QrCode,
   RefreshCw,
   ShieldAlert,
   ShieldCheck,
   Smartphone,
-  X,
 } from "lucide-react";
-import TenantNavbar from "@/components/TenantNavbar";
-import { AuthUser, fetchWithAuth, formatApiError, getStoredUser } from "@/config";
+import AppShell, { NavItem } from "@/components/ui/AppShell";
+import {
+  Alert,
+  Badge,
+  Button,
+  Card,
+  EmptyState,
+  fieldInputClass,
+  Modal,
+  Skeleton,
+  StatCard,
+} from "@/components/ui/Primitives";
+import { useToast } from "@/components/ui/Toast";
+import {
+  AuthUser,
+  fetchWithAuth,
+  formatApiError,
+  getDeviceCredentials,
+  getIstDateISO,
+  getStoredUser,
+  saveDeviceCredentials,
+} from "@/config";
+
+type StudentTab = "overview" | "timetable" | "subjects" | "history" | "device";
 
 export default function StudentDashboardPage() {
   const router = useRouter();
+  const toast = useToast();
   const [user, setUser] = useState<AuthUser | null>(null);
+  const [tab, setTab] = useState<StudentTab>("overview");
   const [dashboard, setDashboard] = useState<any>(null);
   const [schedule, setSchedule] = useState<any[]>([]);
   const [deviceStatus, setDeviceStatus] = useState<any>(null);
+  const [replacementRequests, setReplacementRequests] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [registeringDevice, setRegisteringDevice] = useState(false);
   const [error, setError] = useState("");
-  const [actionMsg, setActionMsg] = useState("");
+
+  // Replacement request modal
+  const [reqOpen, setReqOpen] = useState(false);
+  const [reqReason, setReqReason] = useState("");
+  const [reqSubmitting, setReqSubmitting] = useState(false);
 
   // Live QR Camera Scanner state
   const [scannerOpen, setScannerOpen] = useState(false);
@@ -34,7 +67,7 @@ export default function StudentDashboardPage() {
   const [manualQrInput, setManualQrInput] = useState("");
   const html5QrRef = useRef<any>(null);
 
-  const loadAll = async () => {
+  const loadAll = useCallback(async () => {
     setLoading(true);
     setError("");
     try {
@@ -48,69 +81,110 @@ export default function StudentDashboardPage() {
         setError(formatApiError(errData?.detail, "Student workspace is inactive or suspended."));
         return;
       }
-      const meData = await meRes.json();
+      const meData = (await meRes.json()) as AuthUser;
+      if (meData.must_change_password) {
+        router.push("/change-password");
+        return;
+      }
       setUser(meData);
 
-      const storedToken = localStorage.getItem("smartattend_device_token");
-      const storedSecret = localStorage.getItem("smartattend_device_secret");
+      const creds = getDeviceCredentials(meData.id, meData.active_institution?.id);
       const devHeaders: Record<string, string> = {};
-      if (storedToken) devHeaders["X-Device-Token"] = storedToken;
-      if (storedSecret) devHeaders["X-Device-Secret"] = storedSecret;
+      if (creds.token) devHeaders["X-Device-Token"] = creds.token;
+      if (creds.secret) devHeaders["X-Device-Secret"] = creds.secret;
 
-      const todayStr = new Date().toISOString().slice(0, 10);
-
-      const [dashRes, schedRes, devRes] = await Promise.all([
+      const todayStr = getIstDateISO();
+      const [dashRes, schedRes, devRes, reqRes] = await Promise.all([
         fetchWithAuth("/api/v1/dashboard/student"),
         fetchWithAuth(`/api/v1/timetable/schedule?date=${todayStr}`),
         fetchWithAuth("/api/v1/devices/status", { headers: devHeaders }),
+        fetchWithAuth("/api/v1/devices/requests"),
       ]);
 
-      if (dashRes.ok) {
-        setDashboard(await dashRes.json());
-      } else {
+      if (dashRes.status === 403) {
         const dErr = await dashRes.json().catch(() => ({}));
-        setError(formatApiError(dErr?.detail, "Unable to load student academic profile."));
+        if (String(dErr?.detail || "").includes("PASSWORD_CHANGE_REQUIRED")) {
+          router.push("/change-password");
+          return;
+        }
+        setError(formatApiError(dErr?.detail, "Access denied to student dashboard."));
+      } else if (dashRes.ok) {
+        setDashboard(await dashRes.json());
       }
       if (schedRes.ok) {
         const schedJson = await schedRes.json();
         setSchedule(schedJson.lectures || []);
       }
       if (devRes.ok) setDeviceStatus(await devRes.json());
+      if (reqRes.ok) setReplacementRequests(await reqRes.json());
     } catch {
       setError("Network error loading student portal.");
     } finally {
       setLoading(false);
     }
-  };
+  }, [router]);
 
   useEffect(() => {
     setUser(getStoredUser());
     loadAll();
-  }, []);
+  }, [loadAll]);
 
   const handleRegisterDevice = async () => {
+    if (!user) return;
     setRegisteringDevice(true);
-    setActionMsg("");
     setError("");
     try {
+      const creds = getDeviceCredentials(user.id, user.active_institution?.id);
       const res = await fetchWithAuth("/api/v1/devices/register", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          device_token: creds.physicalToken || undefined,
           user_agent: typeof navigator !== "undefined" ? navigator.userAgent : "",
         }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setError(formatApiError(data?.detail, "Unable to register device."));
+        const msg = formatApiError(data?.detail, "Unable to register device.");
+        setError(msg);
+        toast.error("Device binding failed", msg);
         return;
       }
-      if (data.device_token) localStorage.setItem("smartattend_device_token", data.device_token);
-      if (data.device_secret) localStorage.setItem("smartattend_device_secret", data.device_secret);
-      setActionMsg("Trusted phone bound successfully.");
+      if (data.device_token && data.device_secret) {
+        saveDeviceCredentials(
+          data.device_token,
+          data.device_secret,
+          user.id,
+          user.active_institution?.id
+        );
+      }
+      toast.success("Trusted phone registered", "This device is now bound to your enrollment.");
       await loadAll();
     } finally {
       setRegisteringDevice(false);
+    }
+  };
+
+  const handleSubmitReplacementRequest = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setReqSubmitting(true);
+    try {
+      const res = await fetchWithAuth("/api/v1/devices/requests", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ reason: reqReason.trim() }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast.error("Request failed", formatApiError(data?.detail, "Could not submit request."));
+        return;
+      }
+      setReqOpen(false);
+      setReqReason("");
+      toast.success("Replacement requested", "An administrator will verify and review your request.");
+      await loadAll();
+    } finally {
+      setReqSubmitting(false);
     }
   };
 
@@ -118,9 +192,7 @@ export default function StudentDashboardPage() {
     const trimmed = raw.trim();
     if (!trimmed) return "";
     const match = trimmed.match(/\/attendance\/([^/?#]+)/i);
-    if (match && match[1]) {
-      return decodeURIComponent(match[1]);
-    }
+    if (match && match[1]) return decodeURIComponent(match[1]);
     return trimmed;
   };
 
@@ -129,7 +201,7 @@ export default function StudentDashboardPage() {
       try {
         await html5QrRef.current.stop();
       } catch {
-        // ignore if already stopped
+        // ignore
       }
       try {
         html5QrRef.current.clear();
@@ -154,10 +226,8 @@ export default function StudentDashboardPage() {
       try {
         const { Html5Qrcode } = await import("html5-qrcode");
         if (cancelled) return;
-        const containerId = "student-qr-reader";
-        const scanner = new Html5Qrcode(containerId);
+        const scanner = new Html5Qrcode("student-qr-reader");
         html5QrRef.current = scanner;
-
         await scanner.start(
           { facingMode: "environment" },
           { fps: 10, qrbox: { width: 240, height: 240 }, aspectRatio: 1.0 },
@@ -169,15 +239,13 @@ export default function StudentDashboardPage() {
             setScannerOpen(false);
             router.push(`/attendance/${encodeURIComponent(tok)}`);
           },
-          () => {
-            // ignore frame decode misses while scanning
-          }
+          () => {}
         );
       } catch (err: any) {
         if (!cancelled) {
           setScannerError(
             err?.message ||
-              "Camera permission denied or no camera detected. Use the manual token/URL box below."
+              "Camera access denied or unavailable. Paste the check-in URL or token below."
           );
         }
       } finally {
@@ -204,332 +272,546 @@ export default function StudentDashboardPage() {
     router.push(`/attendance/${encodeURIComponent(tok)}`);
   };
 
+  const navItems: NavItem[] = [
+    { id: "overview", label: "Overview", icon: LayoutDashboard },
+    { id: "timetable", label: "Today's Timetable", icon: Calendar, badge: schedule.length || undefined },
+    { id: "subjects", label: "Subjects", icon: BookOpen },
+    { id: "history", label: "Attendance History", icon: History },
+    { id: "device", label: "Trusted Device", icon: Smartphone },
+  ];
+
   const threshold = dashboard?.min_attendance_threshold ?? 75;
   const overallPct = dashboard?.overall_percentage ?? 0;
+  const isEligible = overallPct >= threshold;
+
+  const deviceVerified = Boolean(
+    deviceStatus?.has_trusted_device && deviceStatus?.is_current_device_trusted
+  );
+  const pendingReq = replacementRequests.find((r) => r.status === "PENDING");
 
   return (
-    <div className="min-h-screen bg-[#F7F7F5] text-stone-900">
-      <TenantNavbar user={user} sectionTitle="Student Portal" />
-
-      <main className="max-w-6xl mx-auto px-4 sm:px-6 py-8 space-y-6">
-        <div className="flex flex-wrap items-end justify-between gap-4 border-b border-stone-200 pb-5">
+    <AppShell
+      user={user}
+      sectionTitle="Student Portal"
+      navItems={navItems}
+      activeId={tab}
+      onSelectNav={(id) => setTab(id as StudentTab)}
+      headerActions={
+        <Button size="sm" onClick={() => setScannerOpen(true)}>
+          <Camera className="w-3.5 h-3.5" />
+          <span className="hidden sm:inline">Scan QR</span>
+        </Button>
+      }
+    >
+      <div className="space-y-6">
+        {/* Page Heading */}
+        <div className="flex flex-wrap items-end justify-between gap-4">
           <div>
-            <p className="text-xs font-medium text-stone-500">
-              {dashboard?.student?.class_name || "Academic Cohort"} · Enrollment{" "}
-              <span className="font-mono text-stone-700">
-                {dashboard?.student?.enrollment_no || "—"}
-              </span>{" "}
-              · Roll {dashboard?.student?.roll_no || "—"}
+            <p className="text-xs font-medium text-[#737B90]">
+              {dashboard?.student?.class_name || "Academic Cohort"}
+              {dashboard?.student?.enrollment_no ? ` · ${dashboard.student.enrollment_no}` : ""}
+              {dashboard?.student?.roll_no ? ` · Roll ${dashboard.student.roll_no}` : ""}
             </p>
-            <h1 className="font-serif text-2xl sm:text-3xl font-medium text-stone-950 mt-1">
-              {dashboard?.student?.name || user?.full_name || "Student Record"}
+            <h1 className="font-heading text-2xl sm:text-[26px] font-semibold text-[#171B2C] mt-0.5">
+              {dashboard?.student?.name || user?.full_name || "Student Dashboard"}
             </h1>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setScannerOpen(true)}
-              className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-md bg-blue-900 hover:bg-blue-950 text-xs font-medium text-white shadow-sm"
-            >
-              <Camera className="w-3.5 h-3.5" />
-              Scan Now
-            </button>
-            <button
-              type="button"
-              onClick={loadAll}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-white hover:bg-stone-50 border border-stone-300 text-xs font-medium text-stone-700"
-            >
+          <div className="flex items-center gap-2">
+            <Button variant="outline" size="sm" onClick={loadAll}>
               <RefreshCw className="w-3.5 h-3.5" />
               Refresh
-            </button>
+            </Button>
+            <Button variant="success" size="sm" onClick={() => setScannerOpen(true)}>
+              <QrCode className="w-3.5 h-3.5" />
+              Mark Attendance
+            </Button>
           </div>
         </div>
 
-        {/* Direct Classroom Check-In Banner */}
-        <div className="p-4 sm:p-5 rounded-xl bg-white border border-stone-200 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="flex items-start gap-3">
-            <div className="w-10 h-10 rounded-lg bg-blue-50 border border-blue-200 flex items-center justify-center shrink-0">
-              <QrCode className="w-5 h-5 text-blue-900" />
-            </div>
-            <div>
-              <h2 className="text-sm font-semibold text-stone-900">
-                Mark Classroom Attendance
-              </h2>
-              <p className="text-xs text-stone-600 mt-0.5">
-                Open your phone or laptop camera to scan the 15-second rotating classroom QR and enter the live 4-digit code. Sessions close automatically 5 minutes after launch.
-              </p>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={() => setScannerOpen(true)}
-            className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-md bg-emerald-700 hover:bg-emerald-800 text-xs font-medium text-white shrink-0"
-          >
-            <Camera className="w-4 h-4" />
-            Scan Now
-          </button>
-        </div>
-
-        {actionMsg && (
-          <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-medium">
-            {actionMsg}
-          </div>
-        )}
-        {error && (
-          <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-red-900 text-xs font-medium">
-            {error}
-          </div>
-        )}
+        {error && <Alert tone="danger">{error}</Alert>}
 
         {loading ? (
-          <div className="py-16 flex items-center justify-center">
-            <Loader2 className="w-5 h-5 animate-spin text-blue-900" />
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <Skeleton className="h-28" />
+            <Skeleton className="h-28" />
+            <Skeleton className="h-28" />
+            <Skeleton className="h-28" />
           </div>
-        ) : (
-          <>
-            {/* Summary Strip */}
-            <div className="grid grid-cols-1 lg:grid-cols-3 bg-white border border-stone-200 rounded-xl divide-y lg:divide-y-0 lg:divide-x divide-stone-200">
-              <div className="p-5 space-y-1.5">
-                <p className="text-xs font-medium text-stone-500 uppercase tracking-wider">
-                  Cumulative Attendance
-                </p>
-                <div className="flex items-baseline gap-2.5">
-                  <span
-                    className={`font-mono text-3xl font-bold tabular-nums ${
-                      overallPct >= threshold ? "text-emerald-700" : "text-amber-700"
-                    }`}
-                  >
-                    {overallPct}%
-                  </span>
-                  <span className="text-xs text-stone-500 tabular-nums">
-                    ({dashboard?.total_present ?? 0} / {dashboard?.total_conducted ?? 0} lectures)
-                  </span>
-                </div>
-                <p className="text-xs text-stone-500">
-                  Minimum institutional requirement: <span className="font-semibold text-stone-800">{threshold}%</span>
-                </p>
-              </div>
-
-              <div className="lg:col-span-2 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                <div className="space-y-1">
-                  <div className="flex items-center gap-2 text-sm font-semibold text-stone-900">
-                    <Smartphone className="w-4 h-4 text-blue-900" />
-                    Trusted Device Binding
+        ) : tab === "overview" ? (
+          <div className="space-y-6">
+            {/* Prominent Device Prompt if unbound */}
+            {!deviceStatus?.has_trusted_device && (
+              <Card className="p-5 border-[#C7D2FE] bg-[#EEF2FF]/60 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="flex items-start gap-3">
+                  <div className="w-10 h-10 rounded-xl bg-[#4F46E5] text-white flex items-center justify-center shrink-0">
+                    <Smartphone className="w-5 h-5" />
                   </div>
-                  {deviceStatus?.has_trusted_device ? (
-                    deviceStatus.is_current_device_trusted ? (
-                      <p className="text-xs text-emerald-800 flex items-center gap-1.5">
-                        <ShieldCheck className="w-4 h-4 text-emerald-700 shrink-0" />
-                        This device is verified and active for {dashboard?.institution?.name || "this campus"}.
-                      </p>
-                    ) : (
-                      <p className="text-xs text-amber-800 flex items-center gap-1.5">
-                        <ShieldAlert className="w-4 h-4 text-amber-700 shrink-0" />
-                        Another phone is bound to your enrollment. Contact faculty or admin to reset before switching.
-                      </p>
-                    )
-                  ) : (
-                    <p className="text-xs text-stone-600">
-                      No trusted phone is bound yet. Register your primary phone before scanning classroom QR codes.
+                  <div>
+                    <h2 className="text-sm font-semibold text-[#171B2C]">
+                      Register your trusted device to mark attendance
+                    </h2>
+                    <p className="text-xs text-[#64748B] mt-0.5">
+                      {deviceStatus?.status === "REVOKED"
+                        ? "Your previous device was reset by an administrator. Bind this replacement phone now."
+                        : "SmartAttend binds one active phone per student for proxy protection."}
                     </p>
-                  )}
+                  </div>
                 </div>
+                <Button
+                  loading={registeringDevice}
+                  onClick={handleRegisterDevice}
+                  className="shrink-0"
+                >
+                  <ShieldCheck className="w-4 h-4" />
+                  Register This Device
+                </Button>
+              </Card>
+            )}
 
-                {!deviceStatus?.has_trusted_device && (
-                  <button
-                    type="button"
-                    disabled={registeringDevice}
-                    onClick={handleRegisterDevice}
-                    className="px-4 py-2 rounded-md bg-blue-900 hover:bg-blue-950 disabled:opacity-50 text-xs font-medium text-white shrink-0"
+            {deviceStatus?.has_trusted_device && !deviceStatus.is_current_device_trusted && (
+              <Alert tone="warning">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <span>
+                    This browser does not match your registered trusted phone. Use your bound
+                    device to scan QR codes, or request a device replacement.
+                  </span>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => setReqOpen(true)}
+                    disabled={Boolean(pendingReq)}
+                    className="shrink-0"
                   >
-                    {registeringDevice ? "Binding..." : "Bind This Device"}
-                  </button>
-                )}
-              </div>
+                    {pendingReq ? "Request Pending" : "Request Replacement"}
+                  </Button>
+                </div>
+              </Alert>
+            )}
+
+            {/* KPI Row */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              <StatCard
+                label="Overall Attendance"
+                value={`${overallPct}%`}
+                hint={`${dashboard?.total_present ?? 0} of ${dashboard?.total_conducted ?? 0} lectures attended`}
+                icon={CheckCircle2}
+                tone={isEligible ? "success" : "warning"}
+              />
+              <StatCard
+                label="Eligibility Status"
+                value={isEligible ? "Eligible" : "At Risk"}
+                hint={`Minimum requirement: ${threshold}%`}
+                icon={isEligible ? ShieldCheck : ShieldAlert}
+                tone={isEligible ? "success" : "danger"}
+              />
+              <StatCard
+                label="Today's Lectures"
+                value={schedule.length}
+                hint="IST schedule"
+                icon={Calendar}
+                tone="primary"
+              />
+              <StatCard
+                label="Device Security"
+                value={deviceVerified ? "Verified" : deviceStatus?.has_trusted_device ? "Mismatch" : "Unbound"}
+                hint={deviceVerified ? "Trusted phone active" : "Action required"}
+                icon={Smartphone}
+                tone={deviceVerified ? "success" : "warning"}
+              />
             </div>
 
-            {/* Subject Attendance Ledger */}
-            <section className="space-y-3">
-              <h2 className="text-sm font-semibold uppercase tracking-wider text-stone-700">
-                Course Attendance Breakdown
-              </h2>
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                {(dashboard?.subject_summaries || []).map((s: any) => (
-                  <div
-                    key={s.subject_id}
-                    className="p-4 rounded-xl bg-white border border-stone-200 space-y-3"
+            {/* Today's Timetable & Subjects */}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+              <Card className="lg:col-span-6 overflow-hidden">
+                <div className="px-5 py-4 border-b border-[#E8EAF1] flex items-center justify-between">
+                  <h2 className="text-sm font-semibold text-[#171B2C]">Today&apos;s Timetable</h2>
+                  <button
+                    type="button"
+                    onClick={() => setTab("timetable")}
+                    className="text-xs font-medium text-[#4F46E5] hover:underline"
                   >
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <span className="text-[11px] font-mono text-stone-500">
-                          {s.subject_code}
-                        </span>
-                        <h3 className="font-semibold text-stone-900 text-sm">{s.subject_name}</h3>
-                        <p className="text-xs text-stone-500">{s.faculty_name}</p>
-                      </div>
-                      <span
-                        className={`font-mono text-base font-bold tabular-nums ${
-                          s.percentage >= threshold ? "text-emerald-700" : "text-amber-700"
-                        }`}
-                      >
-                        {s.percentage}%
-                      </span>
-                    </div>
-                    <div className="h-1.5 rounded-full bg-stone-200 overflow-hidden">
-                      <div
-                        className={`h-full ${
-                          s.percentage >= threshold ? "bg-emerald-600" : "bg-amber-600"
-                        }`}
-                        style={{ width: `${Math.min(100, s.percentage)}%` }}
-                      />
-                    </div>
-                    <p className="text-xs text-stone-500 tabular-nums">
-                      {s.present_count} attended of {s.total_conducted} conducted
-                    </p>
-                  </div>
-                ))}
-              </div>
-            </section>
-
-            {/* Schedule & Recent Check-ins */}
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-              <section className="bg-white border border-stone-200 rounded-xl overflow-hidden">
-                <div className="px-5 py-3.5 border-b border-stone-200 bg-stone-50/70">
-                  <h2 className="font-semibold text-sm text-stone-900">
-                    Today&apos;s Scheduled Lectures
-                  </h2>
+                    View all
+                  </button>
                 </div>
-                <div className="divide-y divide-stone-100">
-                  {schedule.length === 0 ? (
-                    <p className="p-5 text-xs text-stone-500">No lectures scheduled for today.</p>
-                  ) : (
-                    schedule.map((lec: any) => (
-                      <div
-                        key={lec.id}
-                        className="px-5 py-3.5 flex items-center justify-between gap-3"
-                      >
-                        <div>
-                          <p className="font-medium text-sm text-stone-900">
-                            <span className="font-mono text-xs text-stone-500 mr-1.5">
+                {schedule.length === 0 ? (
+                  <EmptyState
+                    icon={Calendar}
+                    title="No classes scheduled today"
+                    description="Check back on your next scheduled academic day."
+                  />
+                ) : (
+                  <div className="divide-y divide-[#F1F3F9]">
+                    {schedule.slice(0, 5).map((lec: any) => (
+                      <div key={lec.id} className="px-5 py-3.5 flex items-center justify-between gap-3">
+                        <div className="min-w-0">
+                          <p className="text-sm font-medium text-[#171B2C] truncate">
+                            <span className="font-mono text-xs text-[#737B90] mr-2">
                               {lec.subject_code}
                             </span>
                             {lec.subject_name}
                           </p>
-                          <p className="text-xs text-stone-500">
-                            {lec.scheduled_start}–{lec.scheduled_end} · Room {lec.room} ·{" "}
-                            {lec.faculty_name}
+                          <p className="text-xs text-[#737B90] mt-0.5 flex items-center gap-1.5">
+                            <Clock className="w-3 h-3" />
+                            {lec.scheduled_start}–{lec.scheduled_end} · Room {lec.room}
                           </p>
                         </div>
-                        <span className="text-[11px] font-mono px-2 py-0.5 rounded border border-stone-200 bg-stone-50 text-stone-700">
+                        <Badge
+                          tone={
+                            lec.status === "ACTIVE"
+                              ? "success"
+                              : lec.status === "CANCELLED"
+                              ? "danger"
+                              : "neutral"
+                          }
+                        >
                           {lec.status}
-                        </span>
+                        </Badge>
                       </div>
-                    ))
-                  )}
-                </div>
-              </section>
+                    ))}
+                  </div>
+                )}
+              </Card>
 
-              <section className="bg-white border border-stone-200 rounded-xl overflow-hidden">
-                <div className="px-5 py-3.5 border-b border-stone-200 bg-stone-50/70">
-                  <h2 className="font-semibold text-sm text-stone-900">
-                    Recent Check-In Records
-                  </h2>
-                </div>
-                <div className="divide-y divide-stone-100 max-h-80 overflow-y-auto">
-                  {(dashboard?.recent_history || []).length === 0 ? (
-                    <p className="p-5 text-xs text-stone-500">No attendance check-ins recorded yet.</p>
-                  ) : (
-                    dashboard.recent_history.map((h: any) => (
-                      <div
-                        key={h.record_id}
-                        className="px-5 py-3 flex items-center justify-between gap-3"
-                      >
-                        <div>
-                          <p className="font-medium text-xs text-stone-900">
-                            {h.subject_code} · {h.subject_name}
-                          </p>
-                          <p className="text-[11px] font-mono text-stone-500">
-                            {h.date} · {h.source}
-                          </p>
-                        </div>
-                        <span className="inline-flex items-center gap-1 text-xs font-mono font-medium text-emerald-700">
-                          <CheckCircle2 className="w-3.5 h-3.5" />
-                          {h.status}
-                        </span>
-                      </div>
-                    ))
-                  )}
-                </div>
-              </section>
-            </div>
-          </>
-        )}
-      </main>
-
-      {/* Live QR Camera Scanner Modal */}
-      {scannerOpen && (
-        <div className="fixed inset-0 z-50 bg-stone-950/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="w-full max-w-md bg-white border border-stone-200 rounded-2xl shadow-xl overflow-hidden">
-            <div className="px-5 py-4 border-b border-stone-200 flex items-center justify-between bg-stone-50">
-              <div className="flex items-center gap-2">
-                <Camera className="w-4 h-4 text-blue-900" />
-                <h2 className="text-sm font-semibold text-stone-950">
-                  Scan Classroom QR Code
-                </h2>
-              </div>
-              <button
-                type="button"
-                aria-label="Close QR scanner"
-                onClick={() => setScannerOpen(false)}
-                className="p-1.5 rounded-md hover:bg-stone-200 text-stone-600"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="p-5 space-y-4">
-              {scannerStarting && (
-                <div className="py-6 flex items-center justify-center gap-2 text-xs text-stone-500">
-                  <Loader2 className="w-4 h-4 animate-spin text-blue-900" />
-                  Starting camera feed...
-                </div>
-              )}
-
-              <div
-                id="student-qr-reader"
-                className="w-full rounded-xl overflow-hidden border border-stone-200 bg-stone-900 min-h-[240px]"
-              />
-
-              {scannerError && (
-                <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-xs">
-                  {scannerError}
-                </div>
-              )}
-
-              <form onSubmit={handleManualTokenSubmit} className="pt-2 border-t border-stone-200 space-y-2">
-                <label className="block text-[11px] font-semibold uppercase tracking-wider text-stone-500">
-                  Or paste check-in URL / QR token manually
-                </label>
-                <div className="flex gap-2">
-                  <input
-                    type="text"
-                    value={manualQrInput}
-                    onChange={(e) => setManualQrInput(e.target.value)}
-                    placeholder="https://.../attendance/rot_... or rot_..."
-                    className="flex-1 px-3 py-2 rounded-md border border-stone-300 bg-white text-xs text-stone-900 focus:outline-none focus:ring-2 focus:ring-blue-900/20"
-                  />
+              <Card className="lg:col-span-6 overflow-hidden">
+                <div className="px-5 py-4 border-b border-[#E8EAF1] flex items-center justify-between">
+                  <h2 className="text-sm font-semibold text-[#171B2C]">Subject Breakdown</h2>
                   <button
-                    type="submit"
-                    className="px-3.5 py-2 rounded-md bg-blue-900 hover:bg-blue-950 text-xs font-medium text-white shrink-0"
+                    type="button"
+                    onClick={() => setTab("subjects")}
+                    className="text-xs font-medium text-[#4F46E5] hover:underline"
                   >
-                    Continue
+                    See details
                   </button>
                 </div>
-              </form>
+                {(dashboard?.subject_summaries || []).length === 0 ? (
+                  <EmptyState
+                    icon={BookOpen}
+                    title="No subject records yet"
+                    description="Attendance percentages appear once lectures are conducted."
+                  />
+                ) : (
+                  <div className="p-5 space-y-4">
+                    {(dashboard?.subject_summaries || []).slice(0, 5).map((s: any) => {
+                      const ok = s.percentage >= threshold;
+                      return (
+                        <div key={s.subject_id} className="space-y-1.5">
+                          <div className="flex items-center justify-between gap-2 text-xs">
+                            <span className="font-medium text-[#171B2C] truncate">
+                              <span className="font-mono text-[#737B90] mr-1.5">
+                                {s.subject_code}
+                              </span>
+                              {s.subject_name}
+                            </span>
+                            <span
+                              className={`font-semibold tabular-nums shrink-0 ${
+                                ok ? "text-[#16A37A]" : "text-[#C28121]"
+                              }`}
+                            >
+                              {s.percentage}%
+                            </span>
+                          </div>
+                          <div className="h-2 rounded-full bg-[#F1F3F9] overflow-hidden">
+                            <div
+                              className={`h-full rounded-full transition-all duration-300 ${
+                                ok ? "bg-[#16A37A]" : "bg-[#E9A23B]"
+                              }`}
+                              style={{ width: `${Math.min(100, s.percentage)}%` }}
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </Card>
             </div>
           </div>
+        ) : tab === "timetable" ? (
+          <Card className="overflow-hidden">
+            <div className="px-5 py-4 border-b border-[#E8EAF1]">
+              <h2 className="text-sm font-semibold text-[#171B2C]">
+                Today&apos;s Scheduled Lectures ({getIstDateISO()})
+              </h2>
+            </div>
+            {schedule.length === 0 ? (
+              <EmptyState
+                icon={Calendar}
+                title="No lectures today"
+                description="Enjoy your break—no classes are scheduled on today's IST calendar."
+              />
+            ) : (
+              <div className="divide-y divide-[#F1F3F9]">
+                {schedule.map((lec: any) => (
+                  <div key={lec.id} className="px-5 py-4 flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <p className="text-sm font-semibold text-[#171B2C]">
+                        <span className="font-mono text-xs text-[#4F46E5] mr-2">
+                          {lec.subject_code}
+                        </span>
+                        {lec.subject_name}
+                      </p>
+                      <p className="text-xs text-[#737B90] mt-1">
+                        {lec.scheduled_start}–{lec.scheduled_end} · Room {lec.room} · {lec.faculty_name}
+                      </p>
+                    </div>
+                    <Badge
+                      tone={
+                        lec.status === "ACTIVE"
+                          ? "success"
+                          : lec.status === "CANCELLED"
+                          ? "danger"
+                          : "neutral"
+                      }
+                    >
+                      {lec.status}
+                    </Badge>
+                  </div>
+                ))}
+              </div>
+            )}
+          </Card>
+        ) : tab === "subjects" ? (
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            {(dashboard?.subject_summaries || []).map((s: any) => {
+              const ok = s.percentage >= threshold;
+              return (
+                <Card key={s.subject_id} className="p-5 space-y-3">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <span className="text-[11px] font-mono text-[#737B90]">{s.subject_code}</span>
+                      <h3 className="text-sm font-semibold text-[#171B2C] truncate">{s.subject_name}</h3>
+                      <p className="text-xs text-[#737B90] mt-0.5">{s.faculty_name}</p>
+                    </div>
+                    <Badge tone={ok ? "success" : "warning"}>{s.percentage}%</Badge>
+                  </div>
+                  <div className="h-2 rounded-full bg-[#F1F3F9] overflow-hidden">
+                    <div
+                      className={`h-full rounded-full ${ok ? "bg-[#16A37A]" : "bg-[#E9A23B]"}`}
+                      style={{ width: `${Math.min(100, s.percentage)}%` }}
+                    />
+                  </div>
+                  <p className="text-xs text-[#737B90] tabular-nums">
+                    {s.present_count} attended out of {s.total_conducted} conducted
+                  </p>
+                </Card>
+              );
+            })}
+          </div>
+        ) : tab === "history" ? (
+          <Card className="overflow-hidden">
+            <div className="px-5 py-4 border-b border-[#E8EAF1]">
+              <h2 className="text-sm font-semibold text-[#171B2C]">Recent Check-In History</h2>
+            </div>
+            {(dashboard?.recent_history || []).length === 0 ? (
+              <EmptyState
+                icon={History}
+                title="No attendance records yet"
+                description="Once you scan a live classroom QR code, your check-in history appears here."
+              />
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs text-left">
+                  <thead className="bg-[#F7F8FC] border-b border-[#E8EAF1] text-[11px] uppercase tracking-wider text-[#737B90]">
+                    <tr>
+                      <th className="px-5 py-3">Date</th>
+                      <th className="px-5 py-3">Subject</th>
+                      <th className="px-5 py-3">Source</th>
+                      <th className="px-5 py-3 text-right">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#F1F3F9]">
+                    {dashboard.recent_history.map((h: any) => (
+                      <tr key={h.record_id} className="hover:bg-[#F7F8FC]/60">
+                        <td className="px-5 py-3 font-mono text-[#64748B] tabular-nums">{h.date}</td>
+                        <td className="px-5 py-3 font-medium text-[#171B2C]">
+                          {h.subject_code} · {h.subject_name}
+                        </td>
+                        <td className="px-5 py-3 text-[#737B90]">{h.source}</td>
+                        <td className="px-5 py-3 text-right">
+                          <Badge tone={h.status === "PRESENT" ? "success" : "danger"}>
+                            {h.status}
+                          </Badge>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </Card>
+        ) : (
+          <div className="space-y-6">
+            <Card className="p-6 space-y-5">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="flex items-start gap-3.5">
+                  <div
+                    className={`w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 ${
+                      deviceVerified
+                        ? "bg-[#ECFDF5] text-[#16A37A]"
+                        : "bg-[#FFFBEB] text-[#E9A23B]"
+                    }`}
+                  >
+                    <Smartphone className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h2 className="text-base font-semibold text-[#171B2C]">
+                      {deviceVerified
+                        ? "Trusted Device Active & Verified"
+                        : deviceStatus?.has_trusted_device
+                        ? "Different Device Detected"
+                        : "No Active Device Registered"}
+                    </h2>
+                    <p className="text-xs text-[#737B90] mt-1 max-w-lg leading-relaxed">
+                      {deviceStatus?.message ||
+                        "One active device is allowed per student account to prevent proxy attendance."}
+                    </p>
+                    {deviceStatus?.device_token && (
+                      <p className="text-[11px] font-mono text-[#64748B] mt-2">
+                        Credential ID: {deviceStatus.device_token}
+                      </p>
+                    )}
+                  </div>
+                </div>
+                <div className="flex flex-wrap gap-2 shrink-0">
+                  {!deviceStatus?.has_trusted_device ? (
+                    <Button loading={registeringDevice} onClick={handleRegisterDevice}>
+                      <ShieldCheck className="w-4 h-4" />
+                      Bind This Device
+                    </Button>
+                  ) : (
+                    <Button
+                      variant="outline"
+                      disabled={Boolean(pendingReq)}
+                      onClick={() => setReqOpen(true)}
+                    >
+                      {pendingReq ? "Replacement Request Pending" : "Request Device Replacement"}
+                    </Button>
+                  )}
+                </div>
+              </div>
+            </Card>
+
+            <Card className="overflow-hidden">
+              <div className="px-5 py-4 border-b border-[#E8EAF1]">
+                <h3 className="text-sm font-semibold text-[#171B2C]">Replacement Request History</h3>
+              </div>
+              {replacementRequests.length === 0 ? (
+                <EmptyState
+                  icon={ShieldCheck}
+                  title="No replacement requests"
+                  description="If you change phones, submit a replacement request here for administrator approval."
+                />
+              ) : (
+                <div className="divide-y divide-[#F1F3F9]">
+                  {replacementRequests.map((r) => (
+                    <div key={r.id} className="px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+                      <div>
+                        <p className="font-medium text-[#171B2C]">{r.reason}</p>
+                        <p className="text-[#737B90] mt-0.5">
+                          Submitted {r.created_at?.slice(0, 10)}
+                          {r.review_note ? ` · Note: ${r.review_note}` : ""}
+                        </p>
+                      </div>
+                      <Badge
+                        tone={
+                          r.status === "APPROVED"
+                            ? "success"
+                            : r.status === "REJECTED"
+                            ? "danger"
+                            : "warning"
+                        }
+                      >
+                        {r.status}
+                      </Badge>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </Card>
+          </div>
+        )}
+      </div>
+
+      {/* Device Replacement Request Modal */}
+      <Modal
+        open={reqOpen}
+        onClose={() => setReqOpen(false)}
+        title="Request Device Replacement"
+        subtitle="An administrator or faculty member will verify and revoke your previous phone binding."
+      >
+        <form onSubmit={handleSubmitReplacementRequest} className="space-y-4">
+          <div className="space-y-1.5">
+            <label htmlFor="req-reason" className="block text-xs font-medium text-[#171B2C]">
+              Reason for Replacement *
+            </label>
+            <textarea
+              id="req-reason"
+              required
+              minLength={5}
+              maxLength={500}
+              rows={3}
+              value={reqReason}
+              onChange={(e) => setReqReason(e.target.value)}
+              placeholder="e.g., Upgraded to a new phone / old device lost or repaired"
+              className={fieldInputClass}
+            />
+          </div>
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="outline" onClick={() => setReqOpen(false)}>
+              Cancel
+            </Button>
+            <Button type="submit" loading={reqSubmitting}>
+              Submit Request
+            </Button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Live QR Scanner Modal */}
+      <Modal
+        open={scannerOpen}
+        onClose={() => setScannerOpen(false)}
+        title="Scan Classroom QR Code"
+        subtitle="Point your camera at the rotating QR code displayed in the classroom."
+        maxWidth="max-w-md"
+      >
+        <div className="space-y-4">
+          {scannerStarting && (
+            <div className="py-4 flex items-center justify-center gap-2 text-xs text-[#737B90]">
+              <Loader2 className="w-4 h-4 animate-spin text-[#4F46E5]" />
+              Initializing camera feed...
+            </div>
+          )}
+
+          <div
+            id="student-qr-reader"
+            className="w-full rounded-xl overflow-hidden border border-[#E8EAF1] bg-[#171B2C] min-h-[240px]"
+          />
+
+          {scannerError && <Alert tone="warning">{scannerError}</Alert>}
+
+          <form
+            onSubmit={handleManualTokenSubmit}
+            className="pt-3 border-t border-[#E8EAF1] space-y-2"
+          >
+            <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#737B90]">
+              Or paste check-in URL / token
+            </label>
+            <div className="flex gap-2">
+              <input
+                type="text"
+                value={manualQrInput}
+                onChange={(e) => setManualQrInput(e.target.value)}
+                placeholder="https://.../attendance/rot_..."
+                className={`${fieldInputClass} !py-2 !text-xs`}
+              />
+              <Button type="submit" size="sm">
+                Open
+              </Button>
+            </div>
+          </form>
         </div>
-      )}
-    </div>
+      </Modal>
+    </AppShell>
   );
 }

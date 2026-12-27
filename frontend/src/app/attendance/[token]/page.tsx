@@ -14,7 +14,15 @@ import {
   Smartphone,
   XCircle,
 } from "lucide-react";
-import { fetchWithAuth, formatApiError, getStoredUser } from "@/config";
+import {
+  AuthUser,
+  fetchWithAuth,
+  formatApiError,
+  getDeviceCredentials,
+  getStoredUser,
+  saveDeviceCredentials,
+} from "@/config";
+import { Alert, Badge, Button, Card } from "@/components/ui/Primitives";
 
 export default function StudentAttendanceLandingPage() {
   const params = useParams();
@@ -23,22 +31,13 @@ export default function StudentAttendanceLandingPage() {
   const token = rawToken ? decodeURIComponent(rawToken) : "";
 
   const [step, setStep] = useState<string>("CHECKING");
+  const [user, setUser] = useState<AuthUser | null>(null);
   const [deviceStatus, setDeviceStatus] = useState<any>(null);
   const [presenceCode, setPresenceCode] = useState<string>("");
   const [loading, setLoading] = useState<boolean>(false);
   const [result, setResult] = useState<any>(null);
   const [errorMessage, setErrorMessage] = useState<string>("");
   const [institutionName, setInstitutionName] = useState<string>("SmartAttend");
-
-  useEffect(() => {
-    const u = getStoredUser();
-    if (u?.active_institution?.name) {
-      setInstitutionName(u.active_institution.name);
-    }
-    if (token) {
-      initSessionAndDevice();
-    }
-  }, [token]);
 
   const redirectToLogin = () => {
     router.push(`/login?redirect=${encodeURIComponent(`/attendance/${rawToken}`)}`);
@@ -47,22 +46,36 @@ export default function StudentAttendanceLandingPage() {
   const initSessionAndDevice = async () => {
     setStep("CHECKING");
     setErrorMessage("");
-
     try {
-      const storedToken = localStorage.getItem("smartattend_device_token");
-      const storedSecret = localStorage.getItem("smartattend_device_secret");
+      const meRes = await fetchWithAuth("/api/v1/auth/me");
+      if (meRes.status === 401) {
+        redirectToLogin();
+        return;
+      }
+      if (!meRes.ok) {
+        const d = await meRes.json().catch(() => ({}));
+        throw new Error(formatApiError(d?.detail, "Unable to verify session."));
+      }
+      const meData = (await meRes.json()) as AuthUser;
+      if (meData.must_change_password) {
+        router.push("/change-password");
+        return;
+      }
+      setUser(meData);
+      if (meData.active_institution?.name) {
+        setInstitutionName(meData.active_institution.name);
+      }
 
+      const creds = getDeviceCredentials(meData.id, meData.active_institution?.id);
       const headers: Record<string, string> = {};
-      if (storedToken) headers["X-Device-Token"] = storedToken;
-      if (storedSecret) headers["X-Device-Secret"] = storedSecret;
+      if (creds.token) headers["X-Device-Token"] = creds.token;
+      if (creds.secret) headers["X-Device-Secret"] = creds.secret;
 
       const res = await fetchWithAuth("/api/v1/devices/status", { headers });
-
       if (res.status === 401) {
         redirectToLogin();
         return;
       }
-
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
         throw new Error(formatApiError(data?.detail, "Unable to verify trusted device status."));
@@ -84,31 +97,45 @@ export default function StudentAttendanceLandingPage() {
     }
   };
 
+  useEffect(() => {
+    const u = getStoredUser();
+    if (u?.active_institution?.name) {
+      setInstitutionName(u.active_institution.name);
+    }
+    if (token) {
+      initSessionAndDevice();
+    }
+  }, [token]);
+
   const handleEnrollDevice = async () => {
     setLoading(true);
     setErrorMessage("");
-
     try {
+      const creds = getDeviceCredentials(user?.id, user?.active_institution?.id);
       const res = await fetchWithAuth("/api/v1/devices/register", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          device_token: creds.physicalToken || undefined,
           user_agent: typeof navigator !== "undefined" ? navigator.userAgent : "",
         }),
       });
-
       if (res.status === 401) {
         redirectToLogin();
         return;
       }
-
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         throw new Error(formatApiError(data?.detail, "Device registration failed."));
       }
-
-      if (data.device_token) localStorage.setItem("smartattend_device_token", data.device_token);
-      if (data.device_secret) localStorage.setItem("smartattend_device_secret", data.device_secret);
+      if (data.device_token && data.device_secret) {
+        saveDeviceCredentials(
+          data.device_token,
+          data.device_secret,
+          user?.id,
+          user?.active_institution?.id
+        );
+      }
       setStep("PRESENCE_INPUT");
     } catch (err: any) {
       setStep("ERROR");
@@ -122,9 +149,7 @@ export default function StudentAttendanceLandingPage() {
     if (e) e.preventDefault();
     setLoading(true);
     setErrorMessage("");
-
-    const storedToken = localStorage.getItem("smartattend_device_token");
-    const storedSecret = localStorage.getItem("smartattend_device_secret");
+    const creds = getDeviceCredentials(user?.id, user?.active_institution?.id);
 
     try {
       const res = await fetchWithAuth("/api/v1/attendance/mark", {
@@ -132,22 +157,19 @@ export default function StudentAttendanceLandingPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           session_token: token,
-          device_token: storedToken,
-          device_secret: storedSecret,
+          device_token: creds.token,
+          device_secret: creds.secret,
           presence_code: presenceCode.trim(),
         }),
       });
-
       if (res.status === 401) {
         redirectToLogin();
         return;
       }
-
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         throw new Error(formatApiError(data?.detail, "Unable to verify and mark attendance."));
       }
-
       setResult(data);
       setStep(data.status === "ALREADY_RECORDED" ? "ALREADY_RECORDED" : "SUCCESS");
     } catch (err: any) {
@@ -159,24 +181,22 @@ export default function StudentAttendanceLandingPage() {
   };
 
   return (
-    <div className="min-h-screen bg-[#F7F7F5] text-stone-900 flex flex-col justify-center items-center px-4 py-10">
-      <div className="w-full max-w-md bg-white border border-stone-200 rounded-xl p-6 sm:p-7 shadow-sm space-y-6">
-        <div className="flex items-start justify-between border-b border-stone-200 pb-4">
-          <div>
-            <p className="text-xs font-medium text-blue-900">{institutionName}</p>
-            <h1 className="font-serif text-xl font-medium text-stone-950 mt-0.5">
-              Classroom Attendance Check-In
+    <div className="min-h-screen bg-[#F7F8FC] text-[#171B2C] flex flex-col justify-center items-center p-4 sm:p-6">
+      <Card className="w-full max-w-[440px] p-6 sm:p-7 space-y-6">
+        <div className="flex items-start justify-between gap-3 border-b border-[#E8EAF1] pb-4">
+          <div className="min-w-0">
+            <p className="text-xs font-medium text-[#4F46E5] truncate">{institutionName}</p>
+            <h1 className="font-heading text-xl font-semibold text-[#171B2C] mt-0.5">
+              Attendance Check-In
             </h1>
           </div>
-          <span className="px-2 py-0.5 rounded border border-stone-200 bg-stone-50 text-stone-600 text-[11px] font-mono">
-            15s SYNC
-          </span>
+          <Badge tone="primary">15s SYNC</Badge>
         </div>
 
         {step === "CHECKING" && (
           <div className="py-10 text-center space-y-3">
-            <RefreshCw className="w-7 h-7 text-blue-900 animate-spin mx-auto" />
-            <p className="text-sm text-stone-600">
+            <RefreshCw className="w-7 h-7 text-[#4F46E5] animate-spin mx-auto" />
+            <p className="text-sm text-[#737B90]">
               Verifying trusted device and campus session...
             </p>
           </div>
@@ -184,62 +204,54 @@ export default function StudentAttendanceLandingPage() {
 
         {step === "NEED_ENROLLMENT" && (
           <div className="space-y-4">
-            <div className="p-4 rounded-lg bg-stone-50 border border-stone-200 space-y-1.5">
-              <div className="flex items-center gap-2 text-stone-900 font-semibold text-sm">
-                <Smartphone className="w-4 h-4 text-blue-900" />
+            <div className="p-4 rounded-xl bg-[#EEF2FF] border border-[#C7D2FE] space-y-2">
+              <div className="flex items-center gap-2 text-[#171B2C] font-semibold text-sm">
+                <Smartphone className="w-4 h-4 text-[#4F46E5]" />
                 Trusted Phone Registration Required
               </div>
-              <p className="text-xs text-stone-600 leading-relaxed">
-                Your student enrollment does not yet have an active device bound at this
-                institution. Bind this phone before marking attendance.
+              <p className="text-xs text-[#64748B] leading-relaxed">
+                Bind this device to your student enrollment before marking attendance. Only one
+                active phone is allowed per student account.
               </p>
             </div>
-
-            <button
-              type="button"
-              disabled={loading}
-              onClick={handleEnrollDevice}
-              className="w-full py-2.5 rounded-md bg-blue-900 hover:bg-blue-950 disabled:opacity-50 text-white text-sm font-medium flex items-center justify-center gap-2 transition"
-            >
+            <Button size="lg" className="w-full" loading={loading} onClick={handleEnrollDevice}>
               <ShieldCheck className="w-4 h-4" />
               {loading ? "Binding Device..." : "Bind This Device & Continue"}
-            </button>
+            </Button>
           </div>
         )}
 
         {step === "DEVICE_MISMATCH" && (
           <div className="space-y-4 text-center py-2">
-            <ShieldAlert className="w-10 h-10 text-amber-700 mx-auto" />
+            <div className="w-12 h-12 rounded-2xl bg-[#FFFBEB] text-[#E9A23B] flex items-center justify-center mx-auto">
+              <ShieldAlert className="w-6 h-6" />
+            </div>
             <div className="space-y-1">
-              <h2 className="text-base font-semibold text-stone-900">Untrusted Device Blocked</h2>
-              <p className="text-xs text-stone-600 leading-relaxed">
-                Another phone is already bound to your student account
-                {deviceStatus?.registered_at ? ` (${deviceStatus.registered_at})` : ""}.
-                Replacing your phone requires faculty or administrator reset approval.
+              <h2 className="text-base font-semibold text-[#171B2C]">Untrusted Device Blocked</h2>
+              <p className="text-xs text-[#737B90] leading-relaxed">
+                Another phone is bound to your account
+                {deviceStatus?.registered_at ? ` (${deviceStatus.registered_at.slice(0, 10)})` : ""}.
+                Request a device replacement from your Student Portal to switch phones.
               </p>
             </div>
-            <button
-              type="button"
-              onClick={() => router.push("/student")}
-              className="w-full py-2.5 rounded-md border border-stone-300 bg-white hover:bg-stone-50 text-xs font-medium text-stone-800"
-            >
+            <Button variant="outline" className="w-full" onClick={() => router.push("/student")}>
               Return to Student Portal
-            </button>
+            </Button>
           </div>
         )}
 
         {step === "PRESENCE_INPUT" && (
           <form onSubmit={handleMarkAttendance} className="space-y-4">
-            <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 flex items-center gap-2 text-xs text-emerald-900">
-              <ShieldCheck className="w-4 h-4 text-emerald-700 shrink-0" />
-              <span>Trusted device verified. Enter the classroom code shown on the projector.</span>
-            </div>
+            <Alert tone="success">
+              Trusted device verified. Enter the 4-digit classroom code displayed on the screen.
+            </Alert>
 
-            <div>
-              <label className="block text-xs font-medium text-stone-700 mb-1.5">
+            <div className="space-y-1.5">
+              <label htmlFor="presence-code" className="block text-xs font-medium text-[#171B2C]">
                 4-Digit Classroom Code
               </label>
               <input
+                id="presence-code"
                 type="text"
                 inputMode="numeric"
                 maxLength={6}
@@ -247,94 +259,97 @@ export default function StudentAttendanceLandingPage() {
                 value={presenceCode}
                 onChange={(e) => setPresenceCode(e.target.value)}
                 placeholder="0000"
-                className="w-full px-4 py-3 rounded-md bg-white border border-stone-300 text-center text-2xl font-mono font-semibold tracking-[0.35em] text-stone-950 tabular-nums focus:outline-none focus:border-blue-900 focus:ring-1 focus:ring-blue-900"
+                className="w-full px-4 py-3.5 rounded-xl bg-white border border-[#E8EAF1] text-center text-2xl font-mono font-semibold tracking-[0.35em] text-[#171B2C] tabular-nums focus:outline-none focus:border-[#4F46E5] focus:ring-2 focus:ring-[#4F46E5]/15"
               />
-              <p className="text-[11px] text-stone-500 mt-1.5 flex items-center gap-1">
+              <p className="text-[11px] text-[#737B90] flex items-center gap-1.5 pt-1">
                 <Clock className="w-3 h-3" />
-                QR token and classroom code rotate together every 15 seconds.
+                QR token and classroom code rotate every 15 seconds.
               </p>
             </div>
 
-            <button
+            <Button
               type="submit"
-              disabled={loading || !presenceCode.trim()}
-              className="w-full py-2.5 rounded-md bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white text-sm font-medium flex items-center justify-center gap-2 transition"
+              variant="success"
+              size="lg"
+              loading={loading}
+              disabled={!presenceCode.trim()}
+              className="w-full"
             >
               {loading ? "Recording Attendance..." : "Submit Check-In"}
-              <ArrowRight className="w-4 h-4" />
-            </button>
+              {!loading && <ArrowRight className="w-4 h-4" />}
+            </Button>
           </form>
         )}
 
         {(step === "SUCCESS" || step === "ALREADY_RECORDED") && (
           <div className="space-y-4 text-center py-2">
-            <CheckCircle2
-              className={`w-11 h-11 mx-auto ${
-                step === "SUCCESS" ? "text-emerald-700" : "text-blue-900"
+            <div
+              className={`w-12 h-12 rounded-2xl flex items-center justify-center mx-auto ${
+                step === "SUCCESS"
+                  ? "bg-[#ECFDF5] text-[#16A37A]"
+                  : "bg-[#EEF2FF] text-[#4F46E5]"
               }`}
-            />
+            >
+              <CheckCircle2 className="w-6 h-6" />
+            </div>
             <div>
-              <h2 className="text-lg font-semibold text-stone-950">
+              <h2 className="text-lg font-semibold text-[#171B2C]">
                 {step === "SUCCESS" ? "Attendance Recorded" : "Already Recorded"}
               </h2>
-              <p className="text-xs text-stone-600 mt-1">{result?.message}</p>
+              <p className="text-xs text-[#737B90] mt-1">{result?.message}</p>
             </div>
             {result?.record && (
-              <div className="p-3.5 rounded-lg bg-stone-50 border border-stone-200 text-left text-xs space-y-1">
+              <div className="p-4 rounded-xl bg-[#F7F8FC] border border-[#E8EAF1] text-left text-xs space-y-1">
                 {result.record.subject_name && (
-                  <p className="font-semibold text-stone-900">
+                  <p className="font-semibold text-[#171B2C]">
                     {result.record.subject_code} · {result.record.subject_name}
                   </p>
                 )}
-                <p className="text-stone-600">
-                  Student: {result.record.student_name} (Roll {result.record.roll_no})
+                <p className="text-[#64748B]">
+                  {result.record.student_name} · Roll {result.record.roll_no}
                 </p>
-                <p className="font-mono text-stone-500">
+                <p className="font-mono text-[#737B90]">
                   {result.record.status} · {result.record.timestamp}
                 </p>
               </div>
             )}
-            <button
-              type="button"
-              onClick={() => router.push("/student")}
-              className="w-full py-2.5 rounded-md bg-blue-900 hover:bg-blue-950 text-white text-sm font-medium inline-flex items-center justify-center gap-2"
-            >
+            <Button size="lg" className="w-full" onClick={() => router.push("/student")}>
               <Home className="w-4 h-4" />
               Back to Student Portal
-            </button>
+            </Button>
           </div>
         )}
 
         {step === "ERROR" && (
           <div className="space-y-4 text-center py-2">
-            {errorMessage.toLowerCase().includes("expired") ? (
-              <AlertTriangle className="w-10 h-10 text-amber-700 mx-auto" />
-            ) : (
-              <XCircle className="w-10 h-10 text-red-700 mx-auto" />
-            )}
+            <div
+              className={`w-12 h-12 rounded-2xl flex items-center justify-center mx-auto ${
+                errorMessage.toLowerCase().includes("expired")
+                  ? "bg-[#FFFBEB] text-[#E9A23B]"
+                  : "bg-[#FEF2F2] text-[#DC5555]"
+              }`}
+            >
+              {errorMessage.toLowerCase().includes("expired") ? (
+                <AlertTriangle className="w-6 h-6" />
+              ) : (
+                <XCircle className="w-6 h-6" />
+              )}
+            </div>
             <div className="space-y-1">
-              <h2 className="text-base font-semibold text-stone-900">Check-In Not Completed</h2>
-              <p className="text-xs text-red-700 leading-relaxed">{errorMessage}</p>
+              <h2 className="text-base font-semibold text-[#171B2C]">Check-In Not Completed</h2>
+              <p className="text-xs text-[#DC5555] leading-relaxed">{errorMessage}</p>
             </div>
             <div className="flex gap-2">
-              <button
-                type="button"
-                onClick={initSessionAndDevice}
-                className="flex-1 py-2 rounded-md border border-stone-300 bg-white hover:bg-stone-50 text-xs font-medium text-stone-800"
-              >
+              <Button variant="outline" className="flex-1" onClick={initSessionAndDevice}>
                 Retry
-              </button>
-              <button
-                type="button"
-                onClick={() => router.push("/student")}
-                className="flex-1 py-2 rounded-md bg-blue-900 hover:bg-blue-950 text-xs font-medium text-white"
-              >
+              </Button>
+              <Button className="flex-1" onClick={() => router.push("/student")}>
                 Student Portal
-              </button>
+              </Button>
             </div>
           </div>
         )}
-      </div>
+      </Card>
     </div>
   );
 }

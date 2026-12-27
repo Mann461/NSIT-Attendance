@@ -3,30 +3,52 @@
 @tailwind utilities;
 
 :root {
-  --background: #F7F7F5;
-  --foreground: #111827;
+  --sa-primary: #4F46E5;
+  --sa-primary-hover: #4338CA;
+  --sa-secondary: #64748B;
+  --sa-bg: #F7F8FC;
+  --sa-surface: #FFFFFF;
+  --sa-text: #171B2C;
+  --sa-text-muted: #737B90;
+  --sa-success: #16A37A;
+  --sa-warning: #E9A23B;
+  --sa-danger: #DC5555;
+  --sa-border: #E8EAF1;
 }
 
 html {
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
+  overflow-x: clip;
 }
 
 body {
-  color: var(--foreground);
-  background: var(--background);
+  color: var(--sa-text);
+  background: var(--sa-bg);
   margin: 0;
   padding: 0;
+  overflow-x: clip;
   -webkit-tap-highlight-color: transparent;
   touch-action: manipulation;
   overscroll-behavior-y: none;
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+}
+
+h1, h2, h3, .font-heading {
+  font-family: var(--font-display), 'Sora', system-ui, sans-serif;
 }
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }
 
-/* Ensure inputs do not cause iOS Safari to auto-zoom (must be >= 16px) */
+/* Visible keyboard focus states for accessibility */
+:focus-visible {
+  outline: 2px solid var(--sa-primary);
+  outline-offset: 2px;
+}
+
+/* Prevent iOS Safari auto-zoom on form inputs */
 @media screen and (max-width: 768px) {
   input, select, textarea {
     font-size: 16px !important;
@@ -40,6 +62,35 @@ body {
   padding-bottom: env(safe-area-inset-bottom, 0px);
 }
 
+/* Subtle shimmer for skeletons */
+@keyframes sa-shimmer {
+  0% { background-position: -200% 0; }
+  100% { background-position: 200% 0; }
+}
+.sa-skeleton {
+  background: linear-gradient(90deg, #EFF1F7 25%, #E4E7F1 50%, #EFF1F7 75%);
+  background-size: 200% 100%;
+  animation: sa-shimmer 1.4s ease-in-out infinite;
+}
+
+/* Subtle modal and toast animations */
+@keyframes sa-fade-up {
+  from { opacity: 0; transform: translateY(8px) scale(0.985); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+.sa-animate-in {
+  animation: sa-fade-up 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -48,9 +99,9 @@ body {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(120, 113, 108, 0.25);
+  background: rgba(115, 123, 144, 0.28);
   border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(120, 113, 108, 0.45);
+  background: rgba(115, 123, 144, 0.48);
 }

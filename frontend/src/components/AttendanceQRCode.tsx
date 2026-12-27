@@ -44,7 +44,7 @@ export default function AttendanceQRCode({
       width: size * 2,
       margin: 2,
       color: {
-        dark: "#111827",
+        dark: "#171B2C",
         light: "#ffffff",
       },
       errorCorrectionLevel: "H",
@@ -65,12 +65,12 @@ export default function AttendanceQRCode({
   if (!token) {
     return (
       <div
-        className={`flex items-center justify-center rounded-xl border ${
-          isDark ? "bg-slate-900 border-slate-700" : "bg-stone-100 border-stone-200"
+        className={`flex items-center justify-center rounded-2xl border ${
+          isDark ? "bg-slate-900 border-slate-700" : "bg-[#F7F8FC] border-[#E8EAF1]"
         }`}
         style={{ width: size, height: size }}
       >
-        <QrIcon className={`w-10 h-10 ${isDark ? "text-slate-600" : "text-stone-400"}`} />
+        <QrIcon className={`w-10 h-10 ${isDark ? "text-slate-600" : "text-[#9CA3B5]"}`} />
       </div>
     );
   }
@@ -94,32 +94,32 @@ export default function AttendanceQRCode({
   return (
     <div className="flex flex-col items-center w-full">
       <div
-        className={`bg-white p-3 rounded-xl border shadow-sm flex items-center justify-center ${
-          isDark ? "border-slate-700" : "border-stone-200"
+        className={`bg-white p-3.5 rounded-2xl border shadow-soft flex items-center justify-center ${
+          isDark ? "border-white/15" : "border-[#E8EAF1]"
         }`}
       >
         {dataUrl ? (
           <img
             src={dataUrl}
             alt="Live Attendance QR Code"
-            className="rounded-md object-contain select-none"
+            className="rounded-lg object-contain select-none"
             style={{ width: size, height: size }}
           />
         ) : (
           <div
-            className="flex items-center justify-center bg-stone-50 rounded-md"
+            className="flex items-center justify-center bg-[#F7F8FC] rounded-lg"
             style={{ width: size, height: size }}
           >
-            <span className="text-xs font-mono text-stone-400">Generating QR...</span>
+            <span className="text-xs font-mono text-[#737B90]">Generating QR...</span>
           </div>
         )}
       </div>
 
       {pct !== null && (
-        <div className="mt-3 w-full max-w-[260px]">
+        <div className="mt-3.5 w-full max-w-[280px]">
           <div
             className={`flex items-center justify-between text-xs mb-1.5 ${
-              isDark ? "text-slate-300" : "text-stone-600"
+              isDark ? "text-slate-300" : "text-[#737B90]"
             }`}
           >
             <span className="font-medium">
@@ -127,13 +127,7 @@ export default function AttendanceQRCode({
             </span>
             <span
               className={`font-mono font-semibold tabular-nums ${
-                isExpiringSoon
-                  ? isDark
-                    ? "text-amber-400"
-                    : "text-amber-700"
-                  : isDark
-                  ? "text-emerald-400"
-                  : "text-emerald-700"
+                isExpiringSoon ? "text-[#E9A23B]" : "text-[#16A37A]"
               }`}
             >
               {Math.max(0, Math.ceil(safeSecondsRemaining || 0))}s
@@ -141,12 +135,12 @@ export default function AttendanceQRCode({
           </div>
           <div
             className={`h-1.5 w-full rounded-full overflow-hidden ${
-              isDark ? "bg-slate-800" : "bg-stone-200"
+              isDark ? "bg-slate-800" : "bg-[#E8EAF1]"
             }`}
           >
             <div
               className={`h-full transition-all duration-300 ${
-                isExpiringSoon ? "bg-amber-600" : "bg-emerald-600"
+                isExpiringSoon ? "bg-[#E9A23B]" : "bg-[#4F46E5]"
               }`}
               style={{ width: `${pct}%` }}
             />
@@ -159,21 +153,21 @@ export default function AttendanceQRCode({
           <button
             type="button"
             onClick={handleCopy}
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-xs font-medium transition ${
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[10px] border text-xs font-medium transition ${
               isDark
                 ? "bg-slate-900 border-slate-700 text-slate-200 hover:bg-slate-800"
-                : "bg-white border-stone-200 text-stone-700 hover:bg-stone-50"
+                : "bg-white border-[#E8EAF1] text-[#171B2C] hover:bg-[#F7F8FC]"
             }`}
           >
             {copied ? (
               <>
-                <Check className="w-3.5 h-3.5 text-emerald-600" />
+                <Check className="w-3.5 h-3.5 text-[#16A37A]" />
                 <span>Copied</span>
               </>
             ) : (
               <>
                 <Copy className="w-3.5 h-3.5" />
-                <span>Copy check-in URL</span>
+                <span>Copy link</span>
               </>
             )}
           </button>
@@ -182,8 +176,8 @@ export default function AttendanceQRCode({
             href={scanUrl}
             target="_blank"
             rel="noopener noreferrer"
-            className={`inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium underline underline-offset-2 ${
-              isDark ? "text-slate-300 hover:text-white" : "text-stone-600 hover:text-stone-900"
+            className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium transition ${
+              isDark ? "text-slate-300 hover:text-white" : "text-[#4F46E5] hover:underline"
             }`}
           >
             <span>Open</span>
