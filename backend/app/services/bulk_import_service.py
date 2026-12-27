@@ -13,7 +13,7 @@ from app.database import SessionLocal, set_tenant_context, clear_tenant_context,
 from app.models.schema import (
     BulkImportJob, BulkImportStatus, Class, Student, Faculty, Subject,
     TimetableEntry, InstitutionMembership, MembershipStatus, InstitutionInvite,
-    InviteStatus, User, AuditLog,
+    InviteStatus, InstitutionSettings, User, AuditLog,
 )
 from app.services.onboarding_service import create_institution_invite, create_direct_account
 
@@ -169,6 +169,7 @@ def preview_bulk_import(
 
     seen_emails = set()
     seen_ids = set()
+    auto_create_classes = set()
     preview_rows = []
     errors = []
     valid_count = 0
@@ -224,19 +225,25 @@ def preview_bulk_import(
                 else:
                     row_errors.append(f"Unknown faculty_employee_code: {fac_key}")
 
-            class_code = row.get("class_code") or ""
-            class_id_raw = row.get("class_id") or ""
+            class_code = (row.get("class_code") or "").strip()
+            class_id_raw = (row.get("class_id") or "").strip()
             resolved_cls = None
+            auto_create_cls = False
             if class_id_raw and class_id_raw.isdigit():
                 resolved_cls = class_by_id.get(int(class_id_raw))
+                if not resolved_cls:
+                    row_errors.append(f"Invalid class_id: {class_id_raw}")
             elif class_code:
                 resolved_cls = class_by_code.get(class_code.lower())
+                if not resolved_cls:
+                    auto_create_cls = True
+                    auto_create_classes.add(class_code)
             elif len(classes) == 1:
                 resolved_cls = classes[0]
-            if not resolved_cls:
+            else:
                 row_errors.append("Invalid or missing class_code/class_id")
 
-            room = (row.get("room") or (resolved_cls.room_no if resolved_cls else "")).strip()
+            room = (row.get("room") or (resolved_cls.room_no if resolved_cls else "TBD")).strip()
             if not room:
                 row_errors.append("Missing room")
 
@@ -258,6 +265,7 @@ def preview_bulk_import(
             meta = {
                 "class_id": resolved_cls.id if resolved_cls else None,
                 "class_code": resolved_cls.code if resolved_cls else class_code,
+                "auto_create_class": auto_create_cls,
                 "subject_id": resolved_sub.id if resolved_sub else None,
                 "subject_code": sub_code,
                 "subject_name": full_name,
@@ -290,8 +298,8 @@ def preview_bulk_import(
             if itype == "STUDENT":
                 enroll = row.get("enrollment_no") or row.get("enrollment") or ""
                 roll_no = row.get("roll_no") or row.get("roll") or ""
-                class_code = row.get("class_code") or ""
-                class_id_raw = row.get("class_id") or ""
+                class_code = (row.get("class_code") or "").strip()
+                class_id_raw = (row.get("class_id") or "").strip()
                 semester = row.get("semester") or "I"
                 branch = row.get("branch") or "General"
 
@@ -302,14 +310,19 @@ def preview_bulk_import(
                     duplicate_count += 1
 
                 resolved_cls = None
+                auto_create_cls = False
                 if class_id_raw and class_id_raw.isdigit():
                     resolved_cls = class_by_id.get(int(class_id_raw))
+                    if not resolved_cls:
+                        row_errors.append(f"Invalid class_id: {class_id_raw}")
                 elif class_code:
                     resolved_cls = class_by_code.get(class_code.lower())
+                    if not resolved_cls:
+                        auto_create_cls = True
+                        auto_create_classes.add(class_code)
                 elif len(classes) == 1:
                     resolved_cls = classes[0]
-
-                if not resolved_cls:
+                else:
                     row_errors.append("Invalid or missing class_code/class_id")
 
                 meta = {
@@ -317,6 +330,7 @@ def preview_bulk_import(
                     "roll_no": roll_no or enroll[-3:],
                     "class_id": resolved_cls.id if resolved_cls else None,
                     "class_code": resolved_cls.code if resolved_cls else class_code,
+                    "auto_create_class": auto_create_cls,
                     "semester": semester,
                     "branch": branch,
                 }
@@ -368,6 +382,7 @@ def preview_bulk_import(
         "valid_count": valid_count,
         "error_count": len(errors),
         "duplicate_count": duplicate_count,
+        "auto_create_classes": sorted(auto_create_classes),
         "preview_rows": preview_rows[:max_preview_rows] if max_preview_rows is not None else preview_rows,
         "errors": errors,
     }
@@ -411,12 +426,63 @@ def execute_bulk_import_job(
         for s in db.query(Subject).filter(Subject.institution_id == institution_id).all():
             subject_cache[s.code.strip().lower()] = s
 
+    class_cache: Dict[str, Class] = {}
+    for c in db.query(Class).filter(Class.institution_id == institution_id).all():
+        class_cache[c.code.strip().lower()] = c
+
+    inst_settings = db.query(InstitutionSettings).filter(
+        InstitutionSettings.institution_id == institution_id
+    ).first()
+    default_acad_year = inst_settings.academic_year if inst_settings else "2026-27"
+    today = datetime.date.today()
+    default_term_start = datetime.date(today.year, 7, 1) if today.month >= 7 else datetime.date(today.year, 1, 1)
+    default_term_end = default_term_start + datetime.timedelta(days=364)
+
+    def _ensure_class_for_row(m: Dict[str, Any]) -> Optional[int]:
+        if m.get("class_id"):
+            return int(m["class_id"])
+        raw_code = (m.get("class_code") or "").strip()
+        if not raw_code:
+            return None
+        cached = class_cache.get(raw_code.lower())
+        if cached:
+            m["class_id"] = cached.id
+            return cached.id
+        cls_name = (m.get("branch") or raw_code).strip() or raw_code
+        term_s = (
+            datetime.date.fromisoformat(m["effective_from"])
+            if m.get("effective_from")
+            else default_term_start
+        )
+        term_e = (
+            datetime.date.fromisoformat(m["effective_until"])
+            if m.get("effective_until")
+            else max(default_term_end, term_s + datetime.timedelta(days=180))
+        )
+        new_cls = Class(
+            institution_id=institution_id,
+            code=raw_code,
+            name=cls_name,
+            department=m.get("branch") or None,
+            semester=(m.get("semester") or "I").strip(),
+            room_no=(m.get("room") or "TBD").strip() or "TBD",
+            academic_year=default_acad_year,
+            term_start=term_s,
+            term_end=term_e,
+        )
+        db.add(new_cls)
+        db.flush()
+        class_cache[raw_code.lower()] = new_cls
+        m["class_id"] = new_cls.id
+        return new_cls.id
+
     for item in preview["preview_rows"]:
         if not item["valid"]:
             skipped_count += 1
             continue
         if itype == "TIMETABLE":
             m = item["metadata"]
+            _ensure_class_for_row(m)
             sub_code = (m.get("subject_code") or "").strip()
             sub = subject_cache.get(sub_code.lower())
             if not sub:
@@ -460,6 +526,8 @@ def execute_bulk_import_job(
             success_count += 1
         else:
             try:
+                if itype == "STUDENT":
+                    _ensure_class_for_row(item["metadata"])
                 if mode == "direct":
                     acct = create_direct_account(
                         db=db,

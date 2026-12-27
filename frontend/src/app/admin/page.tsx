@@ -1407,7 +1407,7 @@ export default function InstitutionAdminPage() {
                     setBulkFile(e.target.files?.[0] || null);
                     setBulkPreview(null);
                   }}
-                  className={`${fieldInputClass} !py-2 !text-xs`}
+                  className={`${fieldInputClass} !py-1.5 !text-xs file:mr-3 file:rounded-lg file:border-0 file:bg-[#EEF2FF] file:px-3 file:py-1 file:text-xs file:font-medium file:text-[#4F46E5] hover:file:bg-[#E0E7FF]`}
                 />
               </div>
 
@@ -1415,7 +1415,12 @@ export default function InstitutionAdminPage() {
                 <Button variant="outline" loading={bulkLoading} disabled={!bulkFile} onClick={handleBulkPreview}>
                   1. Validate File
                 </Button>
-                <Button variant="success" loading={bulkLoading} disabled={!bulkFile} onClick={handleBulkCommit}>
+                <Button
+                  variant="success"
+                  loading={bulkLoading}
+                  disabled={!bulkFile || (bulkPreview !== null && bulkPreview.valid_count === 0)}
+                  onClick={handleBulkCommit}
+                >
                   <CheckCircle2 className="w-4 h-4" />
                   2. Commit Import
                 </Button>
@@ -1428,6 +1433,12 @@ export default function InstitutionAdminPage() {
                     <span className="text-[#16A37A]">{bulkPreview.valid_count} valid</span> ·{" "}
                     <span className="text-[#DC5555]">{bulkPreview.error_count} errors</span>
                   </p>
+                  {bulkPreview.auto_create_classes?.length > 0 && (
+                    <p className="text-[#4F46E5] font-medium">
+                      Will auto-create missing class cohort(s) on commit:{" "}
+                      <span className="font-mono">{bulkPreview.auto_create_classes.join(", ")}</span>
+                    </p>
+                  )}
                   {bulkPreview.errors?.length > 0 && (
                     <pre className="p-3 rounded-lg bg-white border border-[#FECACA] text-[#9B2C2C] overflow-x-auto text-[11px]">
                       {JSON.stringify(bulkPreview.errors.slice(0, 6), null, 2)}
