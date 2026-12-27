@@ -285,6 +285,11 @@ def get_admin_dashboard_summary(
         )
         present_by_student = {sid: cnt for sid, cnt in rows}
 
+    class_map = {
+        c.id: c
+        for c in db.query(Class).filter(Class.institution_id == institution_id).all()
+    }
+
     low_attendance_students = []
     total_class_pct = 0.0
     for st in students:
@@ -293,11 +298,18 @@ def get_admin_dashboard_summary(
         pct = round((present / conducted * 100), 2) if conducted > 0 else 100.0
         total_class_pct += pct
         if pct < threshold:
+            st_cls = class_map.get(st.class_id)
+            dept_val = (st_cls.department if st_cls and st_cls.department else st.branch) or "—"
+            course_val = (st_cls.name if st_cls and st_cls.name else st.branch) or "—"
             low_attendance_students.append({
                 "id": st.id,
                 "roll_no": st.roll_no,
                 "enrollment_no": st.enrollment_no,
                 "name": st.user.full_name,
+                "department": dept_val,
+                "course_name": course_val,
+                "class_code": st_cls.code if st_cls else "",
+                "branch": st.branch,
                 "overall_percentage": pct,
                 "percentage": pct,
             })

@@ -801,6 +801,8 @@ export default function InstitutionAdminPage() {
                           <th className="px-4 py-2.5">Roll</th>
                           <th className="px-4 py-2.5">Student</th>
                           <th className="px-4 py-2.5">Enrollment</th>
+                          <th className="px-4 py-2.5">Department</th>
+                          <th className="px-4 py-2.5">Course</th>
                           <th className="px-4 py-2.5 text-right">Attendance</th>
                         </tr>
                       </thead>
@@ -810,6 +812,13 @@ export default function InstitutionAdminPage() {
                             <td className="px-4 py-3 font-mono text-[#737B90] tabular-nums">{s.roll_no}</td>
                             <td className="px-4 py-3 font-medium text-[#171B2C]">{s.name}</td>
                             <td className="px-4 py-3 font-mono text-[#737B90] tabular-nums">{s.enrollment_no}</td>
+                            <td className="px-4 py-3 text-[#64748B]">{s.department || s.branch || "—"}</td>
+                            <td className="px-4 py-3 text-[#64748B]">
+                              {s.course_name || "—"}
+                              {s.class_code && s.class_code !== s.course_name ? (
+                                <span className="ml-1 text-[11px] font-mono text-[#737B90]">({s.class_code})</span>
+                              ) : null}
+                            </td>
                             <td className="px-4 py-3 text-right">
                               <Badge tone="warning">
                                 {s.overall_percentage ?? s.percentage ?? 0}%
