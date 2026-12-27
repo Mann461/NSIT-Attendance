@@ -8,6 +8,7 @@ from app.auth.deps import require_platform_admin
 from app.models.schema import (
     Institution, InstitutionStatus, InstitutionMembership, InstitutionSettings,
     InstitutionInvite, UsageMetrics, BulkImportJob, UserSession,
+    PasswordResetToken, DeviceReplacementRequest,
     User, Student, Faculty, Class, Subject, TimetableEntry, ScheduledLecture,
     AttendanceSession, SessionPresenceWindow, AttendanceRecord,
     Device, DeviceResetLog, AuditLog,
@@ -133,8 +134,6 @@ def api_platform_delete_institution(
     inst = db.query(Institution).filter(Institution.id == institution_id).first()
     if not inst:
         raise HTTPException(status_code=404, detail="Institution not found.")
-    if inst.slug == "nsit-ifscs":
-        raise HTTPException(status_code=400, detail="Default platform institution 'nsit-ifscs' cannot be deleted.")
 
     inst_name = inst.name
     inst_slug = inst.slug
@@ -146,6 +145,7 @@ def api_platform_delete_institution(
         AttendanceSession,
         ScheduledLecture,
         TimetableEntry,
+        DeviceReplacementRequest,
         DeviceResetLog,
         Device,
         Student,
@@ -197,6 +197,85 @@ def api_platform_list_users(
             "created_at": u.created_at.isoformat() if u.created_at else None,
         })
     return {"total": total, "items": items}
+
+
+@router.delete("/users/{user_id}")
+def api_platform_delete_user(
+    user_id: int,
+    db: Session = Depends(get_db),
+    platform_admin: User = Depends(require_platform_admin),
+):
+    if user_id == platform_admin.id:
+        raise HTTPException(status_code=400, detail="You cannot delete your own active account.")
+
+    target = db.query(User).filter(User.id == user_id).first()
+    if not target:
+        raise HTTPException(status_code=404, detail="User not found.")
+
+    stu_count = db.query(func.count(Student.id)).filter(Student.user_id == user_id).scalar() or 0
+    fac_count = db.query(func.count(Faculty.id)).filter(Faculty.user_id == user_id).scalar() or 0
+    if stu_count > 0 or fac_count > 0:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "Cannot delete a user who still has active student or faculty records. "
+                "Remove their institution first."
+            ),
+        )
+
+    target_email = target.email
+    target_name = target.full_name
+
+    # Reassign non-nullable historical actor references to preserve integrity
+    db.query(BulkImportJob).filter(BulkImportJob.uploaded_by_user_id == user_id).update(
+        {BulkImportJob.uploaded_by_user_id: platform_admin.id}, synchronize_session=False
+    )
+    db.query(DeviceResetLog).filter(DeviceResetLog.faculty_user_id == user_id).update(
+        {DeviceResetLog.faculty_user_id: platform_admin.id}, synchronize_session=False
+    )
+
+    # Clear nullable foreign keys referencing the deleted user
+    db.query(Institution).filter(Institution.approved_by_user_id == user_id).update(
+        {Institution.approved_by_user_id: None}, synchronize_session=False
+    )
+    db.query(InstitutionMembership).filter(InstitutionMembership.invited_by_user_id == user_id).update(
+        {InstitutionMembership.invited_by_user_id: None}, synchronize_session=False
+    )
+    db.query(InstitutionInvite).filter(InstitutionInvite.invited_by_user_id == user_id).update(
+        {InstitutionInvite.invited_by_user_id: None}, synchronize_session=False
+    )
+    db.query(InstitutionInvite).filter(InstitutionInvite.accepted_by_user_id == user_id).update(
+        {InstitutionInvite.accepted_by_user_id: None}, synchronize_session=False
+    )
+    db.query(InstitutionInvite).filter(InstitutionInvite.revoked_by_user_id == user_id).update(
+        {InstitutionInvite.revoked_by_user_id: None}, synchronize_session=False
+    )
+    db.query(Device).filter(Device.revoked_by_user_id == user_id).update(
+        {Device.revoked_by_user_id: None}, synchronize_session=False
+    )
+    db.query(DeviceReplacementRequest).filter(DeviceReplacementRequest.reviewed_by_user_id == user_id).update(
+        {DeviceReplacementRequest.reviewed_by_user_id: None}, synchronize_session=False
+    )
+    db.query(AuditLog).filter(AuditLog.user_id == user_id).update(
+        {AuditLog.user_id: None}, synchronize_session=False
+    )
+
+    # Remove owned auth/membership records before deleting user
+    db.query(PasswordResetToken).filter(PasswordResetToken.user_id == user_id).delete(synchronize_session=False)
+    db.query(UserSession).filter(UserSession.user_id == user_id).delete(synchronize_session=False)
+    db.query(InstitutionMembership).filter(InstitutionMembership.user_id == user_id).delete(synchronize_session=False)
+
+    db.delete(target)
+    db.add(AuditLog(
+        institution_id=None,
+        user_id=platform_admin.id,
+        action="PLATFORM_USER_DELETED",
+        entity="User",
+        entity_id=str(user_id),
+        details=f"Platform Admin permanently removed user '{target_name}' ({target_email}).",
+    ))
+    db.commit()
+    return {"deleted": True, "user_id": user_id, "message": f"Removed user '{target_email}'."}
 
 
 @router.get("/audit-logs")

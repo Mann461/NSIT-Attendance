@@ -48,10 +48,13 @@ export default function PlatformAdminPage() {
   const [busyInstId, setBusyInstId] = useState<number | null>(null);
   const [errorMsg, setErrorMsg] = useState("");
   const [pendingAction, setPendingAction] = useState<{
-    kind: "suspend" | "delete";
-    instId: number;
-    instName: string;
+    kind: "suspend" | "delete" | "delete-user";
+    instId?: number;
+    instName?: string;
+    userId?: number;
+    userEmail?: string;
   } | null>(null);
+  const [busyUserId, setBusyUserId] = useState<number | null>(null);
 
   const loadData = async (filterVal = statusFilter) => {
     setLoading(true);
@@ -149,6 +152,25 @@ export default function PlatformAdminPage() {
       await loadData(statusFilter);
     } finally {
       setBusyInstId(null);
+      setPendingAction(null);
+    }
+  };
+
+  const deleteUser = async (userId: number, userEmail: string) => {
+    setBusyUserId(userId);
+    try {
+      const res = await fetchWithAuth(`/api/v1/platform/users/${userId}`, {
+        method: "DELETE",
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast.error("Delete failed", formatApiError(data?.detail));
+        return;
+      }
+      toast.success("User removed", data.message || `Removed ${userEmail}.`);
+      await loadData(statusFilter);
+    } finally {
+      setBusyUserId(null);
       setPendingAction(null);
     }
   };
@@ -327,18 +349,16 @@ export default function PlatformAdminPage() {
                           Suspend
                         </Button>
                       )}
-                      {inst.slug !== "nsit-ifscs" && (
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          onClick={() =>
-                            setPendingAction({ kind: "delete", instId: inst.id, instName: inst.name })
-                          }
-                        >
-                          <Trash2 className="w-3.5 h-3.5 text-[#DC5555]" />
-                          Remove
-                        </Button>
-                      )}
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() =>
+                          setPendingAction({ kind: "delete", instId: inst.id, instName: inst.name })
+                        }
+                      >
+                        <Trash2 className="w-3.5 h-3.5 text-[#DC5555]" />
+                        Remove
+                      </Button>
                     </div>
                   </div>
                 ))
@@ -356,6 +376,7 @@ export default function PlatformAdminPage() {
                     <th className="px-5 py-3">Platform Admin</th>
                     <th className="px-5 py-3">Institutions</th>
                     <th className="px-5 py-3 text-right">Status</th>
+                    <th className="px-5 py-3 text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#F1F3F9]">
@@ -371,6 +392,27 @@ export default function PlatformAdminPage() {
                         <Badge tone={u.is_active ? "success" : "danger"}>
                           {u.is_active ? "ACTIVE" : "INACTIVE"}
                         </Badge>
+                      </td>
+                      <td className="px-5 py-3 text-right">
+                        {user?.id === u.id ? (
+                          <span className="text-[11px] text-[#737B90]">Current</span>
+                        ) : (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            loading={busyUserId === u.id}
+                            onClick={() =>
+                              setPendingAction({
+                                kind: "delete-user",
+                                userId: u.id,
+                                userEmail: u.email,
+                              })
+                            }
+                          >
+                            <Trash2 className="w-3.5 h-3.5 text-[#DC5555]" />
+                            Remove
+                          </Button>
+                        )}
                       </td>
                     </tr>
                   ))}
@@ -436,20 +478,30 @@ export default function PlatformAdminPage() {
 
       <ConfirmDialog
         open={Boolean(pendingAction)}
-        title={pendingAction?.kind === "delete" ? "Remove Institution" : "Suspend Institution"}
+        title={
+          pendingAction?.kind === "delete-user"
+            ? "Remove User"
+            : pendingAction?.kind === "delete"
+            ? "Remove Institution"
+            : "Suspend Institution"
+        }
         message={
-          pendingAction?.kind === "delete"
+          pendingAction?.kind === "delete-user"
+            ? `Permanently delete user "${pendingAction?.userEmail}"? This cannot be undone.`
+            : pendingAction?.kind === "delete"
             ? `Permanently delete "${pendingAction?.instName}" and all of its associated records? This cannot be undone.`
             : `Suspend access for "${pendingAction?.instName}"? Users will be unable to sign in until reactivated.`
         }
-        confirmLabel={pendingAction?.kind === "delete" ? "Delete Permanently" : "Suspend Access"}
-        loading={busyInstId !== null}
+        confirmLabel={pendingAction?.kind === "suspend" ? "Suspend Access" : "Delete Permanently"}
+        loading={busyInstId !== null || busyUserId !== null}
         onCancel={() => setPendingAction(null)}
         onConfirm={() => {
           if (!pendingAction) return;
-          if (pendingAction.kind === "delete") {
+          if (pendingAction.kind === "delete-user" && pendingAction.userId && pendingAction.userEmail) {
+            deleteUser(pendingAction.userId, pendingAction.userEmail);
+          } else if (pendingAction.kind === "delete" && pendingAction.instId && pendingAction.instName) {
             deleteInstitution(pendingAction.instId, pendingAction.instName);
-          } else {
+          } else if (pendingAction.instId) {
             updateInstitutionStatus(pendingAction.instId, "SUSPENDED");
           }
         }}

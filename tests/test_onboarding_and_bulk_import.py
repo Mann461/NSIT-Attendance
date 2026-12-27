@@ -116,12 +116,22 @@ def test_institution_registration_approval_and_suspension_flow():
     })
     assert r_login_susp.status_code == 403
 
-    # 4. Platform Admin can remove a non-root institution, while root nsit-ifscs is protected
-    r_del_root = client.delete("/api/v1/platform/institutions/1", headers=pa_hdr)
-    assert r_del_root.status_code == 400
+    # 4. Platform Admin can remove institutions (including previously locked default slug)
     r_del = client.delete(f"/api/v1/platform/institutions/{inst_id}", headers=pa_hdr)
     assert r_del.status_code == 200
     assert r_del.json()["deleted"] is True
+
+    # 5. Platform Admin can delete standalone global users, but cannot delete self
+    me_res = client.get("/api/v1/auth/me", headers=pa_hdr)
+    assert me_res.status_code == 200
+    my_id = me_res.json()["id"]
+    assert client.delete(f"/api/v1/platform/users/{my_id}", headers=pa_hdr).status_code == 400
+
+    users_res = client.get("/api/v1/platform/users?limit=200", headers=pa_hdr)
+    reg_user = next(u for u in users_res.json()["items"] if u["email"] == reg_email)
+    r_del_user = client.delete(f"/api/v1/platform/users/{reg_user['id']}", headers=pa_hdr)
+    assert r_del_user.status_code == 200
+    assert r_del_user.json()["deleted"] is True
 
 
 def test_invitation_lifecycle_manual_account_and_privilege_escalation_guard():
