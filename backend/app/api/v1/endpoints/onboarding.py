@@ -542,15 +542,11 @@ async def api_bulk_commit(
         replace_existing_timetable=replace_existing_timetable,
     )
 
-    # Do not lock file_hash with an empty failed import when zero rows are actionable
-    if preview["valid_count"] == 0:
-        raise HTTPException(
-            status_code=400,
-            detail="No new or updatable rows found in uploaded file. Fix the reported validation errors before committing.",
-        )
-
-    # Idempotency check applies to create_only mode; upsert mode intentionally updates existing cohorts
-    if preview["on_existing"] != "upsert":
+    # Idempotency check applies to create_only mode, EXCEPT in direct mode when previously imported
+    # students/faculty were later deleted (leaving valid_count > 0 to re-create).
+    if preview["on_existing"] != "upsert" and (
+        onboarding_mode.strip().lower() != "direct" or preview["valid_count"] == 0
+    ):
         existing_job = db.query(BulkImportJob).filter(
             BulkImportJob.institution_id == institution.id,
             BulkImportJob.import_type == preview["import_type"],
@@ -569,6 +565,13 @@ async def api_bulk_commit(
                 "error_count": existing_job.error_count,
                 "errors": json.loads(existing_job.errors_json or "[]"),
             }
+
+    # Do not lock file_hash with an empty failed import when zero rows are actionable
+    if preview["valid_count"] == 0:
+        raise HTTPException(
+            status_code=400,
+            detail="No new or updatable rows found in uploaded file. Fix the reported validation errors before committing.",
+        )
 
     job = BulkImportJob(
         institution_id=institution.id,
