@@ -8,7 +8,9 @@ from sqlalchemy.orm import Session, joinedload
 
 from app.database import get_db, utc_now
 from app.auth.security import generate_invite_token, hash_token
-from app.auth.deps import get_active_institution, require_institution_admin
+from app.auth.deps import (
+    get_active_institution, require_institution_admin, require_class_cr_or_admin,
+)
 from app.models.schema import (
     Institution, InstitutionMembership, MembershipRole, MembershipStatus,
     InstitutionInvite, InviteStatus, BulkImportJob, BulkImportStatus,
@@ -244,11 +246,18 @@ def api_manual_create_account(
     request: Request,
     db: Session = Depends(get_db),
     institution: Institution = Depends(get_active_institution),
-    membership: InstitutionMembership = Depends(require_institution_admin),
+    membership: InstitutionMembership = Depends(require_class_cr_or_admin),
 ):
     role_upper = (req.role or "").strip().upper()
     if role_upper not in ALLOWED_INVITE_ROLES:
         raise HTTPException(status_code=403, detail="Invalid role. Cannot grant PLATFORM_ADMIN.")
+
+    if membership.role == MembershipRole.CLASS_CR.value:
+        if role_upper != MembershipRole.STUDENT.value:
+            raise HTTPException(status_code=403, detail="Class CR can only add Student accounts for their assigned class.")
+        if req.class_id is not None and req.class_id != membership.cr_class_id:
+            raise HTTPException(status_code=403, detail="Class CR can only add students to their assigned class.")
+        req.class_id = membership.cr_class_id
 
     metadata = {}
     if role_upper == MembershipRole.STUDENT.value:
@@ -331,8 +340,22 @@ def api_admin_reset_member_password(
     request: Request,
     db: Session = Depends(get_db),
     institution: Institution = Depends(get_active_institution),
-    membership: InstitutionMembership = Depends(require_institution_admin),
+    membership: InstitutionMembership = Depends(require_class_cr_or_admin),
 ):
+    if membership.role == MembershipRole.CLASS_CR.value:
+        target_m = db.query(InstitutionMembership).filter(
+            InstitutionMembership.id == membership_id,
+            InstitutionMembership.institution_id == institution.id,
+        ).first()
+        if not target_m:
+            raise HTTPException(status_code=404, detail="Membership not found in this institution.")
+        stu = db.query(Student).filter(
+            Student.user_id == target_m.user_id,
+            Student.institution_id == institution.id,
+        ).first()
+        if not stu or stu.class_id != membership.cr_class_id or target_m.role != MembershipRole.STUDENT.value:
+            raise HTTPException(status_code=403, detail="Class CR can only reset passwords for students in their assigned class.")
+
     return admin_reset_member_password(
         db=db,
         institution_id=institution.id,

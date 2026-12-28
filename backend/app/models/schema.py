@@ -14,6 +14,7 @@ class UserRole(str, enum.Enum):
     ADMIN = "ADMIN"  # Legacy alias for INSTITUTION_ADMIN
     INSTITUTION_ADMIN = "INSTITUTION_ADMIN"
     PLATFORM_ADMIN = "PLATFORM_ADMIN"
+    CLASS_CR = "CLASS_CR"
 
 
 class InstitutionStatus(str, enum.Enum):
@@ -34,6 +35,7 @@ class MembershipRole(str, enum.Enum):
     INSTITUTION_ADMIN = "INSTITUTION_ADMIN"
     FACULTY = "FACULTY"
     STUDENT = "STUDENT"
+    CLASS_CR = "CLASS_CR"
 
 
 class MembershipStatus(str, enum.Enum):
@@ -185,18 +187,20 @@ class InstitutionMembership(Base):
     role = Column(String(50), nullable=False)
     status = Column(String(32), nullable=False, default=MembershipStatus.ACTIVE.value)
     is_default = Column(Boolean, nullable=False, default=False)
+    cr_class_id = Column(Integer, ForeignKey("classes.id", ondelete="SET NULL"), nullable=True, index=True)
     invited_by_user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
     joined_at = Column(DateTime, default=utc_now, nullable=False)
     suspended_at = Column(DateTime, nullable=True)
 
     user = relationship("User", back_populates="memberships", foreign_keys=[user_id])
     institution = relationship("Institution", back_populates="memberships")
+    cr_class = relationship("Class", foreign_keys=[cr_class_id])
     invited_by_user = relationship("User", foreign_keys=[invited_by_user_id])
 
     __table_args__ = (
         UniqueConstraint("user_id", "institution_id", name="uq_user_institution_membership"),
         CheckConstraint(
-            "role IN ('INSTITUTION_ADMIN', 'FACULTY', 'STUDENT')",
+            "role IN ('INSTITUTION_ADMIN', 'FACULTY', 'STUDENT', 'CLASS_CR')",
             name="ck_membership_valid_role",
         ),
         Index("ix_membership_inst_role_status", "institution_id", "role", "status"),

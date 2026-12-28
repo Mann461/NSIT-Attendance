@@ -11,11 +11,11 @@ from app.config import settings
 from app.database import get_db, utc_now
 from app.auth.deps import (
     get_active_institution, get_current_membership,
-    require_faculty, require_student,
+    require_faculty_or_cr, require_student,
 )
 from app.models.schema import (
     Institution, InstitutionMembership, MembershipRole,
-    AttendanceSession, Student, AttendanceRecord,
+    AttendanceSession, ScheduledLecture, Student, AttendanceRecord,
 )
 from app.schemas.pydantic_models import (
     LectureConfirmRequest, StartAttendanceRequest, MarkAttendanceRequest, EditAttendanceRequest,
@@ -33,14 +33,41 @@ from app.services.rate_limiter import (
 router = APIRouter()
 
 
+def _assert_cr_lecture_scope(db: Session, membership: InstitutionMembership, institution_id: int, lecture_id: int):
+    if membership.role != MembershipRole.CLASS_CR.value:
+        return
+    lec = db.query(ScheduledLecture).filter(
+        ScheduledLecture.id == lecture_id,
+        ScheduledLecture.institution_id == institution_id,
+    ).first()
+    if not lec:
+        raise HTTPException(status_code=404, detail="Scheduled lecture not found.")
+    if lec.timetable_entry.class_id != membership.cr_class_id:
+        raise HTTPException(status_code=403, detail="Class CR can only manage lectures for their assigned class.")
+
+
+def _assert_cr_session_scope(db: Session, membership: InstitutionMembership, institution_id: int, session_id: int):
+    if membership.role != MembershipRole.CLASS_CR.value:
+        return
+    sess = db.query(AttendanceSession).filter(
+        AttendanceSession.id == session_id,
+        AttendanceSession.institution_id == institution_id,
+    ).first()
+    if not sess:
+        raise HTTPException(status_code=404, detail="Attendance session not found.")
+    if sess.scheduled_lecture.timetable_entry.class_id != membership.cr_class_id:
+        raise HTTPException(status_code=403, detail="Class CR can only manage sessions for their assigned class.")
+
+
 @router.post("/lecture/{lecture_id}/confirm")
 async def api_confirm_lecture(
     lecture_id: int,
     req: LectureConfirmRequest,
     db: Session = Depends(get_db),
     institution: Institution = Depends(get_active_institution),
-    membership: InstitutionMembership = Depends(require_faculty),
+    membership: InstitutionMembership = Depends(require_faculty_or_cr),
 ):
+    _assert_cr_lecture_scope(db, membership, institution.id, lecture_id)
     lecture = await confirm_lecture(
         db=db,
         lecture_id=lecture_id,
@@ -61,8 +88,9 @@ async def api_start_attendance(
     req: StartAttendanceRequest,
     db: Session = Depends(get_db),
     institution: Institution = Depends(get_active_institution),
-    membership: InstitutionMembership = Depends(require_faculty),
+    membership: InstitutionMembership = Depends(require_faculty_or_cr),
 ):
+    _assert_cr_lecture_scope(db, membership, institution.id, lecture_id)
     session = await start_attendance_session(
         db=db,
         lecture_id=lecture_id,
@@ -92,8 +120,9 @@ async def api_close_attendance(
     session_id: int,
     db: Session = Depends(get_db),
     institution: Institution = Depends(get_active_institution),
-    membership: InstitutionMembership = Depends(require_faculty),
+    membership: InstitutionMembership = Depends(require_faculty_or_cr),
 ):
+    _assert_cr_session_scope(db, membership, institution.id, session_id)
     session = await close_attendance_session(
         db=db,
         session_id=session_id,
@@ -129,6 +158,9 @@ async def api_get_session_details(
     timetable = lecture.timetable_entry
     class_id = timetable.class_id
 
+    if membership.role == MembershipRole.CLASS_CR.value and class_id != membership.cr_class_id:
+        raise HTTPException(status_code=403, detail="Class CR can only view sessions for their assigned class.")
+
     all_students = db.query(Student).filter(
         Student.institution_id == institution.id,
         Student.class_id == class_id,
@@ -162,7 +194,11 @@ async def api_get_session_details(
     expires_at = session.opened_at + datetime.timedelta(minutes=session.duration_minutes) if session.opened_at else None
     remaining_seconds = max(0, int((expires_at - utc_now()).total_seconds())) if expires_at and session.status == "ACTIVE" else 0
 
-    is_faculty_or_admin = membership.role in (MembershipRole.FACULTY.value, MembershipRole.INSTITUTION_ADMIN.value)
+    is_faculty_or_admin = membership.role in (
+        MembershipRole.FACULTY.value,
+        MembershipRole.INSTITUTION_ADMIN.value,
+        MembershipRole.CLASS_CR.value,
+    )
 
     details_dict = {
         "institution_id": institution.id,
@@ -218,8 +254,9 @@ async def api_rotate_presence_code(
     session_id: int,
     db: Session = Depends(get_db),
     institution: Institution = Depends(get_active_institution),
-    membership: InstitutionMembership = Depends(require_faculty),
+    membership: InstitutionMembership = Depends(require_faculty_or_cr),
 ):
+    _assert_cr_session_scope(db, membership, institution.id, session_id)
     session = await rotate_session_presence_code(
         db=db,
         session_id=session_id,
@@ -303,8 +340,9 @@ async def api_edit_attendance(
     req: EditAttendanceRequest,
     db: Session = Depends(get_db),
     institution: Institution = Depends(get_active_institution),
-    membership: InstitutionMembership = Depends(require_faculty),
+    membership: InstitutionMembership = Depends(require_faculty_or_cr),
 ):
+    _assert_cr_session_scope(db, membership, institution.id, session_id)
     rec = await edit_student_attendance(
         db=db,
         session_id=session_id,
@@ -362,6 +400,7 @@ async def api_get_rotating_token(
     session_id: int,
     db: Session = Depends(get_db),
     institution: Institution = Depends(get_active_institution),
-    membership: InstitutionMembership = Depends(require_faculty),
+    membership: InstitutionMembership = Depends(require_faculty_or_cr),
 ):
+    _assert_cr_session_scope(db, membership, institution.id, session_id)
     return await get_faculty_live_qr_payload(db, session_id, institution.id)

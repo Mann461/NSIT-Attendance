@@ -261,8 +261,9 @@ async def websocket_endpoint(
         if not membership or membership.role not in (
             MembershipRole.FACULTY.value,
             MembershipRole.INSTITUTION_ADMIN.value,
+            MembershipRole.CLASS_CR.value,
         ):
-            await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason="Only faculty/admin authorized to monitor session")
+            await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason="Only faculty/admin/CR authorized to monitor session")
             return
 
         session = db.query(AttendanceSession).filter(
@@ -272,6 +273,10 @@ async def websocket_endpoint(
         if not session:
             await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason="Session not found in institution")
             return
+        if membership.role == MembershipRole.CLASS_CR.value:
+            if session.scheduled_lecture.timetable_entry.class_id != membership.cr_class_id:
+                await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason="Class CR scope mismatch")
+                return
     finally:
         clear_tenant_context(db)
         db.close()

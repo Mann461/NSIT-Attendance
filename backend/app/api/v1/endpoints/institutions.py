@@ -6,8 +6,9 @@ from sqlalchemy import func, or_
 from sqlalchemy.orm import Session, joinedload
 
 from app.database import get_db, set_tenant_context, utc_now
+from app.auth.security import generate_temp_password, hash_password
 from app.models.schema import (
-    Institution, InstitutionStatus, InstitutionMembership,
+    Institution, InstitutionStatus, InstitutionMembership, MembershipRole, MembershipStatus,
     InstitutionInvite, BulkImportJob, UserSession, PasswordResetToken,
     Class, Subject, TimetableEntry, Student, Faculty,
     Device, DeviceStatus, DeviceResetLog, DeviceReplacementRequest,
@@ -15,12 +16,12 @@ from app.models.schema import (
 )
 from app.schemas.pydantic_models import (
     InstitutionRegisterRequest, InstitutionSettingsUpdateRequest,
-    ClassCreateRequest, SubjectCreateRequest, TimetableCreateRequest,
+    ClassCreateRequest, ClassCRAssignRequest, SubjectCreateRequest, TimetableCreateRequest,
     StudentUpdateRequest, FacultyUpdateRequest,
 )
 from app.auth.deps import (
     get_active_institution, get_current_membership,
-    require_institution_admin, require_faculty,
+    require_institution_admin, require_faculty_or_cr, require_class_cr_or_admin,
 )
 from app.services.onboarding_service import register_institution
 
@@ -162,7 +163,10 @@ def api_list_classes(
     institution: Institution = Depends(get_active_institution),
     membership: InstitutionMembership = Depends(get_current_membership),
 ):
-    rows = db.query(Class).filter(Class.institution_id == institution.id).order_by(Class.id.asc()).all()
+    q = db.query(Class).filter(Class.institution_id == institution.id)
+    if membership.role == MembershipRole.CLASS_CR.value:
+        q = q.filter(Class.id == membership.cr_class_id)
+    rows = q.order_by(Class.id.asc()).all()
     stu_counts = dict(
         db.query(Student.class_id, func.count(Student.id))
         .filter(Student.institution_id == institution.id)
@@ -175,6 +179,17 @@ def api_list_classes(
         .group_by(TimetableEntry.class_id)
         .all()
     )
+    cr_memberships = (
+        db.query(InstitutionMembership)
+        .options(joinedload(InstitutionMembership.user))
+        .filter(
+            InstitutionMembership.institution_id == institution.id,
+            InstitutionMembership.role == MembershipRole.CLASS_CR.value,
+            InstitutionMembership.cr_class_id.isnot(None),
+        )
+        .all()
+    )
+    cr_by_class = {m.cr_class_id: m for m in cr_memberships}
     return [
         {
             "id": c.id,
@@ -188,6 +203,15 @@ def api_list_classes(
             "term_end": c.term_end.isoformat(),
             "student_count": stu_counts.get(c.id, 0),
             "timetable_count": tt_counts.get(c.id, 0),
+            "cr_membership_id": cr_by_class[c.id].id if c.id in cr_by_class else None,
+            "cr_user_id": cr_by_class[c.id].user_id if c.id in cr_by_class else None,
+            "cr_name": cr_by_class[c.id].user.full_name if c.id in cr_by_class and cr_by_class[c.id].user else None,
+            "cr_email": cr_by_class[c.id].user.email if c.id in cr_by_class and cr_by_class[c.id].user else None,
+            "cr_must_change_password": (
+                bool(getattr(cr_by_class[c.id].user, "must_change_password", False))
+                if c.id in cr_by_class and cr_by_class[c.id].user
+                else False
+            ),
         }
         for c in rows
     ]
@@ -256,7 +280,18 @@ def api_delete_class(
 
     cls_name = cls.name
     cls_code = cls.code
+    cr_memberships = db.query(InstitutionMembership).filter(
+        InstitutionMembership.institution_id == institution.id,
+        InstitutionMembership.role == MembershipRole.CLASS_CR.value,
+        InstitutionMembership.cr_class_id == class_id,
+    ).all()
+    cr_user_ids = [m.user_id for m in cr_memberships]
+    for m in cr_memberships:
+        db.delete(m)
     db.delete(cls)
+    db.flush()
+    for uid in cr_user_ids:
+        _cleanup_orphaned_user(db, uid, membership.user_id)
     db.add(AuditLog(
         institution_id=institution.id,
         user_id=membership.user_id,
@@ -271,6 +306,140 @@ def api_delete_class(
         "id": class_id,
         "message": f"Removed class '{cls_name}' ({cls_code}).",
     }
+
+
+@router.post("/current/classes/{class_id}/cr")
+def api_assign_class_cr(
+    class_id: int,
+    req: ClassCRAssignRequest,
+    db: Session = Depends(get_db),
+    institution: Institution = Depends(get_active_institution),
+    membership: InstitutionMembership = Depends(require_institution_admin),
+):
+    """Creates and assigns a dedicated Class CR account scoped strictly to `class_id`."""
+    cls = db.query(Class).filter(
+        Class.id == class_id,
+        Class.institution_id == institution.id,
+    ).first()
+    if not cls:
+        raise HTTPException(status_code=404, detail="Class not found in this institution.")
+
+    existing_cr = db.query(InstitutionMembership).filter(
+        InstitutionMembership.institution_id == institution.id,
+        InstitutionMembership.role == MembershipRole.CLASS_CR.value,
+        InstitutionMembership.cr_class_id == class_id,
+    ).first()
+    if existing_cr:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Class '{cls.name}' ({cls.code}) already has a CR account assigned. Remove it first to reassign.",
+        )
+
+    clean_email = req.email.strip().lower()
+    clean_name = req.full_name.strip()
+
+    existing_user = db.query(User).filter(User.email == clean_email).first()
+    if existing_user:
+        existing_m = db.query(InstitutionMembership).filter(
+            InstitutionMembership.user_id == existing_user.id,
+            InstitutionMembership.institution_id == institution.id,
+        ).first()
+        if existing_m:
+            raise HTTPException(
+                status_code=409,
+                detail=f"Email {clean_email} already holds a {existing_m.role} membership in this institution.",
+            )
+
+    temp_password: Optional[str] = None
+    is_new_user = existing_user is None
+    if is_new_user:
+        temp_password = generate_temp_password(14)
+        user = User(
+            email=clean_email,
+            password_hash=hash_password(temp_password),
+            full_name=clean_name,
+            role=MembershipRole.CLASS_CR.value,
+            email_verified=True,
+            is_active=True,
+            must_change_password=True,
+        )
+        db.add(user)
+        db.flush()
+    else:
+        user = existing_user
+
+    has_any = db.query(InstitutionMembership).filter(InstitutionMembership.user_id == user.id).count() > 0
+    cr_m = InstitutionMembership(
+        user_id=user.id,
+        institution_id=institution.id,
+        role=MembershipRole.CLASS_CR.value,
+        status=MembershipStatus.ACTIVE.value,
+        is_default=not has_any,
+        cr_class_id=cls.id,
+        invited_by_user_id=membership.user_id,
+    )
+    db.add(cr_m)
+    db.flush()
+    db.add(AuditLog(
+        institution_id=institution.id,
+        user_id=membership.user_id,
+        action="CLASS_CR_ASSIGNED",
+        entity="InstitutionMembership",
+        entity_id=str(cr_m.id),
+        details=f"Assigned Class CR {clean_email} to '{cls.name}' ({cls.code}).",
+    ))
+    db.commit()
+    return {
+        "membership_id": cr_m.id,
+        "user_id": user.id,
+        "class_id": cls.id,
+        "class_name": cls.name,
+        "class_code": cls.code,
+        "email": clean_email,
+        "full_name": user.full_name,
+        "role": MembershipRole.CLASS_CR.value,
+        "is_new_account": is_new_user,
+        "must_change_password": bool(user.must_change_password),
+        "temporary_password": temp_password,
+    }
+
+
+@router.delete("/current/classes/{class_id}/cr")
+def api_remove_class_cr(
+    class_id: int,
+    db: Session = Depends(get_db),
+    institution: Institution = Depends(get_active_institution),
+    membership: InstitutionMembership = Depends(require_institution_admin),
+):
+    cr_m = db.query(InstitutionMembership).options(
+        joinedload(InstitutionMembership.user)
+    ).filter(
+        InstitutionMembership.institution_id == institution.id,
+        InstitutionMembership.role == MembershipRole.CLASS_CR.value,
+        InstitutionMembership.cr_class_id == class_id,
+    ).first()
+    if not cr_m:
+        raise HTTPException(status_code=404, detail="No Class CR assigned to this class.")
+
+    target_uid = cr_m.user_id
+    target_email = cr_m.user.email if cr_m.user else str(target_uid)
+    db.query(UserSession).filter(
+        UserSession.user_id == target_uid,
+        UserSession.institution_id == institution.id,
+    ).update({UserSession.revoked_at: utc_now()}, synchronize_session=False)
+    db.delete(cr_m)
+    db.flush()
+    _cleanup_orphaned_user(db, target_uid, membership.user_id)
+    db.add(AuditLog(
+        institution_id=institution.id,
+        user_id=membership.user_id,
+        action="CLASS_CR_REMOVED",
+        entity="Class",
+        entity_id=str(class_id),
+        details=f"Removed Class CR {target_email} from class_id={class_id}.",
+    ))
+    db.commit()
+    return {"deleted": True, "class_id": class_id, "message": f"Removed Class CR '{target_email}'."}
 
 
 @router.get("/current/subjects")
@@ -297,7 +466,7 @@ def api_create_subject(
     req: SubjectCreateRequest,
     db: Session = Depends(get_db),
     institution: Institution = Depends(get_active_institution),
-    membership: InstitutionMembership = Depends(require_institution_admin),
+    membership: InstitutionMembership = Depends(require_class_cr_or_admin),
 ):
     existing = db.query(Subject).filter(
         Subject.institution_id == institution.id,
@@ -323,7 +492,7 @@ def api_list_faculty(
     search: Optional[str] = Query(None),
     db: Session = Depends(get_db),
     institution: Institution = Depends(get_active_institution),
-    membership: InstitutionMembership = Depends(require_faculty),
+    membership: InstitutionMembership = Depends(require_faculty_or_cr),
 ):
     q = (
         db.query(Faculty)
@@ -520,7 +689,7 @@ def api_list_students(
     offset: int = Query(0, ge=0),
     db: Session = Depends(get_db),
     institution: Institution = Depends(get_active_institution),
-    membership: InstitutionMembership = Depends(require_faculty),
+    membership: InstitutionMembership = Depends(require_faculty_or_cr),
 ):
     q = (
         db.query(Student)
@@ -528,7 +697,11 @@ def api_list_students(
         .join(User, Student.user_id == User.id)
         .filter(Student.institution_id == institution.id)
     )
-    if class_id is not None:
+    if membership.role == MembershipRole.CLASS_CR.value:
+        if class_id is not None and class_id != membership.cr_class_id:
+            raise HTTPException(status_code=403, detail="Class CR can only view students in their assigned class.")
+        q = q.filter(Student.class_id == membership.cr_class_id)
+    elif class_id is not None:
         q = q.filter(Student.class_id == class_id)
     if search and search.strip():
         like = f"%{search.strip()}%"
@@ -595,7 +768,7 @@ def api_update_student(
     req: StudentUpdateRequest,
     db: Session = Depends(get_db),
     institution: Institution = Depends(get_active_institution),
-    membership: InstitutionMembership = Depends(require_institution_admin),
+    membership: InstitutionMembership = Depends(require_class_cr_or_admin),
 ):
     stu = db.query(Student).options(joinedload(Student.user)).filter(
         Student.id == student_id,
@@ -603,6 +776,11 @@ def api_update_student(
     ).first()
     if not stu:
         raise HTTPException(status_code=404, detail="Student not found.")
+    if membership.role == MembershipRole.CLASS_CR.value:
+        if stu.class_id != membership.cr_class_id:
+            raise HTTPException(status_code=403, detail="Class CR can only edit students in their assigned class.")
+        if req.class_id is not None and req.class_id != membership.cr_class_id:
+            raise HTTPException(status_code=403, detail="Class CR cannot transfer students to another class.")
     if req.enrollment_no and req.enrollment_no.strip() != stu.enrollment_no:
         dup = db.query(Student).filter(
             Student.institution_id == institution.id,
@@ -644,7 +822,7 @@ def api_delete_student(
     student_id: int,
     db: Session = Depends(get_db),
     institution: Institution = Depends(get_active_institution),
-    membership: InstitutionMembership = Depends(require_institution_admin),
+    membership: InstitutionMembership = Depends(require_class_cr_or_admin),
 ):
     stu = db.query(Student).options(joinedload(Student.user)).filter(
         Student.id == student_id,
@@ -652,6 +830,8 @@ def api_delete_student(
     ).first()
     if not stu:
         raise HTTPException(status_code=404, detail="Student not found.")
+    if membership.role == MembershipRole.CLASS_CR.value and stu.class_id != membership.cr_class_id:
+        raise HTTPException(status_code=403, detail="Class CR can only remove students from their assigned class.")
 
     target_user_id = stu.user_id
     stu_name = stu.user.full_name
@@ -705,7 +885,7 @@ def api_list_timetable_entries(
     class_id: Optional[int] = Query(None),
     db: Session = Depends(get_db),
     institution: Institution = Depends(get_active_institution),
-    membership: InstitutionMembership = Depends(require_faculty),
+    membership: InstitutionMembership = Depends(require_faculty_or_cr),
 ):
     q = (
         db.query(TimetableEntry)
@@ -716,7 +896,11 @@ def api_list_timetable_entries(
         )
         .filter(TimetableEntry.institution_id == institution.id)
     )
-    if class_id is not None:
+    if membership.role == MembershipRole.CLASS_CR.value:
+        if class_id is not None and class_id != membership.cr_class_id:
+            raise HTTPException(status_code=403, detail="Class CR can only view timetable for their assigned class.")
+        q = q.filter(TimetableEntry.class_id == membership.cr_class_id)
+    elif class_id is not None:
         q = q.filter(TimetableEntry.class_id == class_id)
     rows = q.order_by(TimetableEntry.day_of_week.asc(), TimetableEntry.start_time.asc()).all()
     return [
@@ -743,8 +927,10 @@ def api_create_timetable_entry(
     req: TimetableCreateRequest,
     db: Session = Depends(get_db),
     institution: Institution = Depends(get_active_institution),
-    membership: InstitutionMembership = Depends(require_institution_admin),
+    membership: InstitutionMembership = Depends(require_class_cr_or_admin),
 ):
+    if membership.role == MembershipRole.CLASS_CR.value and req.class_id != membership.cr_class_id:
+        raise HTTPException(status_code=403, detail="Class CR can only add timetable slots for their assigned class.")
     cls = db.query(Class).filter(Class.id == req.class_id, Class.institution_id == institution.id).first()
     sub = db.query(Subject).filter(Subject.id == req.subject_id, Subject.institution_id == institution.id).first()
     fac = db.query(Faculty).filter(Faculty.id == req.faculty_id, Faculty.institution_id == institution.id).first()

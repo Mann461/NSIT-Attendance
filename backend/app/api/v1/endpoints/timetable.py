@@ -31,7 +31,13 @@ def get_schedule(
 
     # Validate explicit class_id belongs to active institution
     resolved_class_id = class_id
-    if resolved_class_id is not None:
+    if membership.role == MembershipRole.CLASS_CR.value:
+        if not membership.cr_class_id:
+            raise HTTPException(status_code=403, detail="Class CR is not assigned to a class.")
+        if resolved_class_id is not None and resolved_class_id != membership.cr_class_id:
+            raise HTTPException(status_code=403, detail="Class CR can only access their assigned class.")
+        resolved_class_id = membership.cr_class_id
+    elif resolved_class_id is not None:
         cls = db.query(Class).filter(
             Class.id == resolved_class_id,
             Class.institution_id == institution.id,

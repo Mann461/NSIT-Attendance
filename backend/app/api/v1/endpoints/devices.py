@@ -6,10 +6,10 @@ from app.config import settings
 from app.database import get_db, utc_now
 from app.auth.deps import (
     get_active_institution, get_current_membership,
-    require_student, require_faculty, require_institution_admin,
+    require_student, require_faculty_or_cr, require_class_cr_or_admin,
 )
 from app.models.schema import (
-    Institution, InstitutionMembership, Student, Device,
+    Institution, InstitutionMembership, MembershipRole, Student, Device,
     DeviceReplacementRequest, DeviceResetLog, AuditLog,
 )
 from app.schemas.pydantic_models import (
@@ -90,8 +90,18 @@ def api_reset_device(
     request: Request,
     db: Session = Depends(get_db),
     institution: Institution = Depends(get_active_institution),
-    membership: InstitutionMembership = Depends(require_faculty),
+    membership: InstitutionMembership = Depends(require_faculty_or_cr),
 ):
+    if membership.role == MembershipRole.CLASS_CR.value:
+        stu = db.query(Student).filter(
+            Student.id == req.student_id,
+            Student.institution_id == institution.id,
+        ).first()
+        if not stu:
+            raise HTTPException(status_code=404, detail="Student not found in this institution.")
+        if stu.class_id != membership.cr_class_id:
+            raise HTTPException(status_code=403, detail="Class CR can only reset devices for their assigned class.")
+
     client_ip = request.client.host if request.client else "unknown"
     return reset_student_device(
         db=db,
@@ -108,13 +118,17 @@ def api_list_registered_devices(
     status_filter: Optional[str] = Query(None, alias="status"),
     db: Session = Depends(get_db),
     institution: Institution = Depends(get_active_institution),
-    membership: InstitutionMembership = Depends(require_institution_admin),
+    membership: InstitutionMembership = Depends(require_class_cr_or_admin),
 ):
     q = (
         db.query(Device)
         .options(joinedload(Device.student).joinedload(Student.user))
         .filter(Device.institution_id == institution.id)
     )
+    if membership.role == MembershipRole.CLASS_CR.value:
+        q = q.join(Student, Device.student_id == Student.id).filter(
+            Student.class_id == membership.cr_class_id
+        )
     if status_filter:
         q = q.filter(Device.status == status_filter.strip().upper())
     rows = q.order_by(Device.registered_at.desc()).limit(300).all()
@@ -214,6 +228,10 @@ def api_list_replacement_requests(
         if not student:
             return []
         q = q.filter(DeviceReplacementRequest.student_id == student.id)
+    elif membership.role == MembershipRole.CLASS_CR.value:
+        q = q.join(Student, DeviceReplacementRequest.student_id == Student.id).filter(
+            Student.class_id == membership.cr_class_id
+        )
     if status_filter:
         q = q.filter(DeviceReplacementRequest.status == status_filter.strip().upper())
 
@@ -242,14 +260,19 @@ def api_review_replacement_request(
     request: Request,
     db: Session = Depends(get_db),
     institution: Institution = Depends(get_active_institution),
-    membership: InstitutionMembership = Depends(require_faculty),
+    membership: InstitutionMembership = Depends(require_faculty_or_cr),
 ):
-    row = db.query(DeviceReplacementRequest).filter(
+    row = db.query(DeviceReplacementRequest).options(
+        joinedload(DeviceReplacementRequest.student)
+    ).filter(
         DeviceReplacementRequest.id == request_id,
         DeviceReplacementRequest.institution_id == institution.id,
     ).first()
     if not row:
         raise HTTPException(status_code=404, detail="Device replacement request not found.")
+    if membership.role == MembershipRole.CLASS_CR.value:
+        if not row.student or row.student.class_id != membership.cr_class_id:
+            raise HTTPException(status_code=403, detail="Class CR can only review requests for their assigned class.")
     if row.status != "PENDING":
         raise HTTPException(status_code=400, detail=f"Request is already {row.status}.")
 

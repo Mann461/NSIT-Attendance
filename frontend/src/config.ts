@@ -23,6 +23,9 @@ export interface MembershipSummary {
   role: string;
   status: string;
   is_default: boolean;
+  cr_class_id?: number | null;
+  cr_class_name?: string | null;
+  cr_class_code?: string | null;
 }
 
 export interface AuthUser {
@@ -35,6 +38,9 @@ export interface AuthUser {
   must_change_password?: boolean;
   active_institution?: InstitutionSummary | null;
   active_role?: string | null;
+  cr_class_id?: number | null;
+  cr_class_name?: string | null;
+  cr_class_code?: string | null;
   memberships: MembershipSummary[];
   student_profile?: {
     id: number;
@@ -212,6 +218,9 @@ export function resolveHomeRoute(user: AuthUser | null): string {
   }
   if (role === "FACULTY") {
     return "/faculty";
+  }
+  if (role === "CLASS_CR") {
+    return "/cr";
   }
   return "/student";
 }

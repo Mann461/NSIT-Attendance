@@ -79,6 +79,9 @@ def _serialize_memberships(memberships: List[InstitutionMembership]) -> List[Mem
             role=m.role,
             status=m.status,
             is_default=bool(m.is_default),
+            cr_class_id=m.cr_class_id,
+            cr_class_name=m.cr_class.name if getattr(m, "cr_class", None) else None,
+            cr_class_code=m.cr_class.code if getattr(m, "cr_class", None) else None,
         )
         for m in memberships
     ]
@@ -122,6 +125,22 @@ def _build_user_response(
         inst_summary if inst_summary is not None else _serialize_institution(active_institution)
     )
 
+    active_cr_m = (
+        next(
+            (
+                m
+                for m in memberships
+                if (
+                    (m.institution_id if hasattr(m, "institution_id") else None) == active_institution.id
+                    and (m.role if hasattr(m, "role") else None) == MembershipRole.CLASS_CR.value
+                )
+            ),
+            None,
+        )
+        if active_institution and active_role == MembershipRole.CLASS_CR.value
+        else None
+    )
+
     return UserResponse(
         id=user.id,
         email=user.email,
@@ -132,6 +151,19 @@ def _build_user_response(
         must_change_password=bool(getattr(user, "must_change_password", False)),
         active_institution=resolved_inst_summary,
         active_role=active_role,
+        cr_class_id=(
+            active_cr_m.cr_class_id if active_cr_m is not None else None
+        ),
+        cr_class_name=(
+            active_cr_m.cr_class_name
+            if active_cr_m is not None and hasattr(active_cr_m, "cr_class_name")
+            else (active_cr_m.cr_class.name if active_cr_m is not None and getattr(active_cr_m, "cr_class", None) else None)
+        ),
+        cr_class_code=(
+            active_cr_m.cr_class_code
+            if active_cr_m is not None and hasattr(active_cr_m, "cr_class_code")
+            else (active_cr_m.cr_class.code if active_cr_m is not None and getattr(active_cr_m, "cr_class", None) else None)
+        ),
         memberships=serialized_memberships,
         student_profile=stu_prof,
         faculty_profile=fac_prof,

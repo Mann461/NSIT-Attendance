@@ -57,6 +57,9 @@ class MembershipSummary(BaseModel):
     role: str
     status: str
     is_default: bool = False
+    cr_class_id: Optional[int] = None
+    cr_class_name: Optional[str] = None
+    cr_class_code: Optional[str] = None
 
 
 class StudentResponse(BaseModel):
@@ -93,6 +96,9 @@ class UserResponse(BaseModel):
     must_change_password: bool = False
     active_institution: Optional[InstitutionSummary] = None
     active_role: Optional[str] = None
+    cr_class_id: Optional[int] = None
+    cr_class_name: Optional[str] = None
+    cr_class_code: Optional[str] = None
     memberships: List[MembershipSummary] = []
     student_profile: Optional[StudentResponse] = None
     faculty_profile: Optional[FacultyResponse] = None
@@ -108,6 +114,9 @@ class TokenResponse(BaseModel):
     must_change_password: bool = False
     active_institution: Optional[InstitutionSummary] = None
     active_role: Optional[str] = None
+    cr_class_id: Optional[int] = None
+    cr_class_name: Optional[str] = None
+    cr_class_code: Optional[str] = None
     memberships: List[MembershipSummary] = []
     user: UserResponse
 
@@ -124,6 +133,11 @@ class ForgotPasswordRequest(BaseModel):
 class ResetPasswordRequest(BaseModel):
     token: str = Field(..., min_length=10)
     new_password: str = Field(..., min_length=8, max_length=128)
+
+
+class ClassCRAssignRequest(BaseModel):
+    email: ValidatedEmail
+    full_name: str = Field(..., min_length=2, max_length=120)
 
 
 # --- Institution & Onboarding Schemas ---

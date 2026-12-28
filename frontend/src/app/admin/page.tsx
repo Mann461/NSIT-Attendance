@@ -140,6 +140,14 @@ export default function InstitutionAdminPage() {
     detail: string;
   } | null>(null);
   const [removingMemberId, setRemovingMemberId] = useState<number | null>(null);
+  const [crModalClass, setCrModalClass] = useState<{
+    id: number;
+    name: string;
+    code: string;
+  } | null>(null);
+  const [crEmail, setCrEmail] = useState("");
+  const [crName, setCrName] = useState("");
+  const [submittingCr, setSubmittingCr] = useState(false);
   const [subCode, setSubCode] = useState("");
   const [subName, setSubName] = useState("");
   const [subType, setSubType] = useState("THEORY");
@@ -600,6 +608,57 @@ export default function InstitutionAdminPage() {
       setRemovingMemberId(null);
       setConfirmRemoveMember(null);
     }
+  };
+
+  const handleAssignClassCr = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!crModalClass) return;
+    setSubmittingCr(true);
+    try {
+      const res = await fetchWithAuth(`/api/v1/institutions/current/classes/${crModalClass.id}/cr`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          email: crEmail.trim(),
+          full_name: crName.trim(),
+        }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast.error("Failed to assign Class CR", formatApiError(d?.detail));
+        return;
+      }
+      setCrModalClass(null);
+      setCrEmail("");
+      setCrName("");
+      if (d.temporary_password) {
+        setCredModal({
+          full_name: d.full_name,
+          email: d.email,
+          role: `CLASS_CR (${d.class_code})`,
+          temporary_password: d.temporary_password,
+          context: `Class CR assigned for ${d.class_name} (${d.class_code}). Mandatory password change on first login.`,
+        });
+      } else {
+        toast.success("Class CR assigned", `${d.email} assigned to ${d.class_code}.`);
+      }
+      await loadAll();
+    } finally {
+      setSubmittingCr(false);
+    }
+  };
+
+  const handleRemoveClassCr = async (classId: number, classCode: string) => {
+    const res = await fetchWithAuth(`/api/v1/institutions/current/classes/${classId}/cr`, {
+      method: "DELETE",
+    });
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      toast.error("Failed to remove CR", formatApiError(d?.detail));
+      return;
+    }
+    toast.success("Class CR removed", d.message || `Removed CR from ${classCode}.`);
+    await loadAll();
   };
 
   const handleCreateSubject = async (e: React.FormEvent) => {
@@ -1708,6 +1767,7 @@ export default function InstitutionAdminPage() {
                         <th className="px-4 py-3">Year</th>
                         <th className="px-4 py-3 text-right">Students</th>
                         <th className="px-4 py-3 text-right">Slots</th>
+                        <th className="px-4 py-3">Class CR</th>
                         <th className="px-4 py-3 text-right">Action</th>
                       </tr>
                     </thead>
@@ -1723,6 +1783,47 @@ export default function InstitutionAdminPage() {
                             <td className="px-4 py-3 font-mono text-[#737B90]">{c.academic_year}</td>
                             <td className="px-4 py-3 text-right font-mono tabular-nums">{c.student_count ?? 0}</td>
                             <td className="px-4 py-3 text-right font-mono tabular-nums">{c.timetable_count ?? 0}</td>
+                            <td className="px-4 py-3">
+                              {c.cr_email ? (
+                                <div className="space-y-1">
+                                  <p className="font-medium text-[#171B2C] text-xs">{c.cr_name}</p>
+                                  <p className="font-mono text-[11px] text-[#737B90]">{c.cr_email}</p>
+                                  <div className="flex flex-wrap gap-1 pt-0.5">
+                                    <Button
+                                      size="sm"
+                                      variant="outline"
+                                      onClick={() =>
+                                        handleResetMemberPassword(c.cr_membership_id, c.cr_name, c.cr_email)
+                                      }
+                                    >
+                                      <KeyRound className="w-3 h-3" />
+                                      Reset Pwd
+                                    </Button>
+                                    <Button
+                                      size="sm"
+                                      variant="ghost"
+                                      onClick={() => handleRemoveClassCr(c.id, c.code)}
+                                    >
+                                      <Trash2 className="w-3 h-3 text-[#DC5555]" />
+                                      Remove CR
+                                    </Button>
+                                  </div>
+                                </div>
+                              ) : (
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  onClick={() => {
+                                    setCrModalClass({ id: c.id, name: c.name, code: c.code });
+                                    setCrEmail("");
+                                    setCrName("");
+                                  }}
+                                >
+                                  <UserPlus className="w-3 h-3" />
+                                  Assign CR
+                                </Button>
+                              )}
+                            </td>
                             <td className="px-4 py-3 text-right">
                               {inUse ? (
                                 <span
@@ -1909,6 +2010,48 @@ export default function InstitutionAdminPage() {
           </div>
         )}
       </div>
+
+      {/* Assign Class CR Modal */}
+      <Modal
+        open={Boolean(crModalClass)}
+        onClose={() => setCrModalClass(null)}
+        title={`Assign Class CR · ${crModalClass?.code || ""}`}
+        subtitle="Creates a Class Representative account with full class management & QR attendance rights scoped strictly to this class."
+        maxWidth="max-w-md"
+      >
+        <form onSubmit={handleAssignClassCr} className="space-y-4">
+          <div className="space-y-1.5">
+            <label className="text-xs font-medium text-[#171B2C]">CR Full Name *</label>
+            <input
+              type="text"
+              required
+              value={crName}
+              onChange={(e) => setCrName(e.target.value)}
+              placeholder="e.g. Class Representative - Sem III"
+              className={fieldInputClass}
+            />
+          </div>
+          <div className="space-y-1.5">
+            <label className="text-xs font-medium text-[#171B2C]">CR Email (Login ID) *</label>
+            <input
+              type="email"
+              required
+              value={crEmail}
+              onChange={(e) => setCrEmail(e.target.value)}
+              placeholder="e.g. cr.sem3@nsit.ac.in"
+              className={fieldInputClass}
+            />
+          </div>
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="outline" onClick={() => setCrModalClass(null)}>
+              Cancel
+            </Button>
+            <Button type="submit" loading={submittingCr}>
+              Create &amp; Assign CR
+            </Button>
+          </div>
+        </form>
+      </Modal>
 
       {/* One-Time Credential Delivery Modal */}
       <Modal

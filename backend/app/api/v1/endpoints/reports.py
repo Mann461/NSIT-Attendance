@@ -4,9 +4,9 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.auth.deps import (
-    get_active_institution, require_faculty, require_institution_admin,
+    get_active_institution, require_faculty_or_cr, require_institution_admin,
 )
-from app.models.schema import Institution, InstitutionMembership, AuditLog, Class, Subject
+from app.models.schema import Institution, InstitutionMembership, MembershipRole, AuditLog, Class, Subject
 from app.services.report_service import generate_excel_attendance_sheet, generate_csv_attendance_sheet
 
 router = APIRouter()
@@ -17,15 +17,22 @@ def _validate_class_subject_scope(
     institution_id: int,
     class_id: Optional[int],
     subject_id: Optional[int],
-):
-    if class_id is not None:
-        cls = db.query(Class).filter(Class.id == class_id, Class.institution_id == institution_id).first()
+    membership: InstitutionMembership,
+) -> Optional[int]:
+    resolved_class_id = class_id
+    if membership.role == MembershipRole.CLASS_CR.value:
+        if resolved_class_id is not None and resolved_class_id != membership.cr_class_id:
+            raise HTTPException(status_code=403, detail="Class CR can only export reports for their assigned class.")
+        resolved_class_id = membership.cr_class_id
+    if resolved_class_id is not None:
+        cls = db.query(Class).filter(Class.id == resolved_class_id, Class.institution_id == institution_id).first()
         if not cls:
             raise HTTPException(status_code=404, detail="Class not found in active institution")
     if subject_id is not None:
         sub = db.query(Subject).filter(Subject.id == subject_id, Subject.institution_id == institution_id).first()
         if not sub:
             raise HTTPException(status_code=404, detail="Subject not found in active institution")
+    return resolved_class_id
 
 
 @router.get("/export/excel")
@@ -34,11 +41,11 @@ def export_excel(
     subject_id: Optional[int] = Query(None),
     db: Session = Depends(get_db),
     institution: Institution = Depends(get_active_institution),
-    membership: InstitutionMembership = Depends(require_faculty),
+    membership: InstitutionMembership = Depends(require_faculty_or_cr),
 ):
-    _validate_class_subject_scope(db, institution.id, class_id, subject_id)
+    resolved_cid = _validate_class_subject_scope(db, institution.id, class_id, subject_id, membership)
     excel_bytes = generate_excel_attendance_sheet(
-        db, institution_id=institution.id, class_id=class_id, subject_id=subject_id
+        db, institution_id=institution.id, class_id=resolved_cid, subject_id=subject_id
     )
     return Response(
         content=excel_bytes,
@@ -55,11 +62,11 @@ def export_csv(
     subject_id: Optional[int] = Query(None),
     db: Session = Depends(get_db),
     institution: Institution = Depends(get_active_institution),
-    membership: InstitutionMembership = Depends(require_faculty),
+    membership: InstitutionMembership = Depends(require_faculty_or_cr),
 ):
-    _validate_class_subject_scope(db, institution.id, class_id, subject_id)
+    resolved_cid = _validate_class_subject_scope(db, institution.id, class_id, subject_id, membership)
     csv_data = generate_csv_attendance_sheet(
-        db, institution_id=institution.id, class_id=class_id, subject_id=subject_id
+        db, institution_id=institution.id, class_id=resolved_cid, subject_id=subject_id
     )
     return Response(
         content=csv_data,

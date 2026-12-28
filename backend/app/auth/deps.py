@@ -254,6 +254,52 @@ def require_faculty(
     return membership
 
 
+def require_faculty_or_cr(
+    membership: InstitutionMembership = Depends(get_current_membership),
+) -> InstitutionMembership:
+    if membership.role not in (
+        MembershipRole.FACULTY.value,
+        MembershipRole.INSTITUTION_ADMIN.value,
+        MembershipRole.CLASS_CR.value,
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Faculty, Class CR, or institution administrator privileges required",
+        )
+    if membership.role == MembershipRole.CLASS_CR.value and not membership.cr_class_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Class CR account is not bound to an active class.",
+        )
+    return membership
+
+
+def require_class_cr_or_admin(
+    membership: InstitutionMembership = Depends(get_current_membership),
+) -> InstitutionMembership:
+    if membership.role not in (
+        MembershipRole.INSTITUTION_ADMIN.value,
+        MembershipRole.CLASS_CR.value,
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Institution administrator or Class CR privileges required",
+        )
+    if membership.role == MembershipRole.CLASS_CR.value and not membership.cr_class_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Class CR account is not bound to an active class.",
+        )
+    return membership
+
+
+def get_cr_class_id(membership: InstitutionMembership) -> Optional[int]:
+    """Returns the bound class_id when the caller is a Class CR, otherwise None."""
+    if membership.role == MembershipRole.CLASS_CR.value:
+        return membership.cr_class_id
+    return None
+
+
 def require_student(
     membership: InstitutionMembership = Depends(get_current_membership),
 ) -> InstitutionMembership:
