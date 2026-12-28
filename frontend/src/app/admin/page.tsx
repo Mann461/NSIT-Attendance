@@ -133,7 +133,10 @@ export default function InstitutionAdminPage() {
     id: number;
     name: string;
     code: string;
+    studentCount: number;
+    slotCount: number;
   } | null>(null);
+  const [forceDeleteConfirmChecked, setForceDeleteConfirmChecked] = useState(false);
   const [deletingClassId, setDeletingClassId] = useState<number | null>(null);
   const [confirmRemoveMember, setConfirmRemoveMember] = useState<{
     kind: "student" | "faculty";
@@ -590,9 +593,11 @@ export default function InstitutionAdminPage() {
 
   const executeDeleteClass = async () => {
     if (!confirmDeleteClass) return;
+    const isForce = confirmDeleteClass.studentCount > 0 || confirmDeleteClass.slotCount > 0;
     setDeletingClassId(confirmDeleteClass.id);
     try {
-      const res = await fetchWithAuth(`/api/v1/institutions/current/classes/${confirmDeleteClass.id}`, {
+      const qs = isForce ? "?force=true" : "";
+      const res = await fetchWithAuth(`/api/v1/institutions/current/classes/${confirmDeleteClass.id}${qs}`, {
         method: "DELETE",
       });
       const d = await res.json().catch(() => ({}));
@@ -605,6 +610,7 @@ export default function InstitutionAdminPage() {
     } finally {
       setDeletingClassId(null);
       setConfirmDeleteClass(null);
+      setForceDeleteConfirmChecked(false);
     }
   };
 
@@ -1941,26 +1947,24 @@ export default function InstitutionAdminPage() {
                               >
                                 Promote
                               </Button>
-                              {inUse ? (
-                                <span
-                                  title="Reassign or remove enrolled students and timetable slots first"
-                                  className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-[#F1F3F9] text-[#737B90]"
-                                >
-                                  In use
-                                </span>
-                              ) : (
-                                <Button
-                                  size="sm"
-                                  variant="ghost"
-                                  loading={deletingClassId === c.id}
-                                  onClick={() =>
-                                    setConfirmDeleteClass({ id: c.id, name: c.name, code: c.code })
-                                  }
-                                >
-                                  <Trash2 className="w-3.5 h-3.5 text-[#DC5555]" />
-                                  Remove
-                                </Button>
-                              )}
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                loading={deletingClassId === c.id}
+                                onClick={() => {
+                                  setForceDeleteConfirmChecked(false);
+                                  setConfirmDeleteClass({
+                                    id: c.id,
+                                    name: c.name,
+                                    code: c.code,
+                                    studentCount: c.student_count ?? 0,
+                                    slotCount: c.timetable_count ?? 0,
+                                  });
+                                }}
+                              >
+                                <Trash2 className="w-3.5 h-3.5 text-[#DC5555]" />
+                                Remove
+                              </Button>
                             </td>
                           </tr>
                         );
@@ -2380,15 +2384,79 @@ export default function InstitutionAdminPage() {
         onConfirm={executeDeviceReset}
       />
 
-      <ConfirmDialog
+      <Modal
         open={Boolean(confirmDeleteClass)}
-        title="Remove Class Cohort"
-        message={`Permanently remove class "${confirmDeleteClass?.name}" (${confirmDeleteClass?.code})? Only unused classes with 0 students and 0 timetable slots can be removed.`}
-        confirmLabel="Delete Class"
-        loading={deletingClassId !== null}
-        onCancel={() => setConfirmDeleteClass(null)}
-        onConfirm={executeDeleteClass}
-      />
+        onClose={() => {
+          setConfirmDeleteClass(null);
+          setForceDeleteConfirmChecked(false);
+        }}
+        title={
+          confirmDeleteClass && (confirmDeleteClass.studentCount > 0 || confirmDeleteClass.slotCount > 0)
+            ? "Force Remove In-Use Class"
+            : "Remove Class Cohort"
+        }
+        maxWidth="max-w-md"
+      >
+        {confirmDeleteClass && (
+          <div className="space-y-4 text-xs">
+            {confirmDeleteClass.studentCount > 0 || confirmDeleteClass.slotCount > 0 ? (
+              <>
+                <Alert tone="danger">
+                  <strong>{confirmDeleteClass.name} ({confirmDeleteClass.code})</strong> currently has{" "}
+                  <strong>{confirmDeleteClass.studentCount}</strong> student(s) and{" "}
+                  <strong>{confirmDeleteClass.slotCount}</strong> timetable slot(s). Force deleting will
+                  permanently erase this class, its students (unless enrolled elsewhere), devices, CR
+                  assignment, timetable slots, lectures, QR sessions, and attendance records.
+                </Alert>
+                <label className="flex items-start gap-2 cursor-pointer text-[#171B2C]">
+                  <input
+                    type="checkbox"
+                    checked={forceDeleteConfirmChecked}
+                    onChange={(e) => setForceDeleteConfirmChecked(e.target.checked)}
+                    className="mt-0.5"
+                  />
+                  <span>
+                    I understand this permanently deletes all linked students, timetable slots, and
+                    attendance history for this class.
+                  </span>
+                </label>
+              </>
+            ) : (
+              <p className="text-[#64748B]">
+                Permanently remove unused class{" "}
+                <strong className="text-[#171B2C]">
+                  {confirmDeleteClass.name} ({confirmDeleteClass.code})
+                </strong>
+                ?
+              </p>
+            )}
+            <div className="flex justify-end gap-2">
+              <Button
+                variant="outline"
+                onClick={() => {
+                  setConfirmDeleteClass(null);
+                  setForceDeleteConfirmChecked(false);
+                }}
+              >
+                Cancel
+              </Button>
+              <Button
+                variant="danger"
+                loading={deletingClassId !== null}
+                disabled={
+                  (confirmDeleteClass.studentCount > 0 || confirmDeleteClass.slotCount > 0) &&
+                  !forceDeleteConfirmChecked
+                }
+                onClick={executeDeleteClass}
+              >
+                {confirmDeleteClass.studentCount > 0 || confirmDeleteClass.slotCount > 0
+                  ? "Force Delete Permanently"
+                  : "Delete Class"}
+              </Button>
+            </div>
+          </div>
+        )}
+      </Modal>
 
       <ConfirmDialog
         open={Boolean(confirmRemoveMember)}

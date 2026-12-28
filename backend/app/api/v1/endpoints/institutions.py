@@ -10,9 +10,10 @@ from app.auth.security import generate_temp_password, hash_password
 from app.models.schema import (
     Institution, InstitutionStatus, InstitutionMembership, MembershipRole, MembershipStatus,
     InstitutionInvite, BulkImportJob, UserSession, PasswordResetToken,
-    Class, Subject, TimetableEntry, Student, Faculty,
-    Device, DeviceStatus, DeviceResetLog, DeviceReplacementRequest,
-    AttendanceRecord, User, AuditLog,
+    Class, Subject, TimetableEntry, ScheduledLecture,
+    AttendanceSession, SessionPresenceWindow, AttendanceRecord,
+    Student, Faculty, Device, DeviceStatus, DeviceResetLog, DeviceReplacementRequest,
+    User, AuditLog,
 )
 from app.schemas.pydantic_models import (
     InstitutionRegisterRequest, InstitutionSettingsUpdateRequest,
@@ -251,6 +252,7 @@ def api_create_class(
 @router.delete("/current/classes/{class_id}")
 def api_delete_class(
     class_id: int,
+    force: bool = Query(False),
     db: Session = Depends(get_db),
     institution: Institution = Depends(get_active_institution),
     membership: InstitutionMembership = Depends(require_institution_admin),
@@ -262,49 +264,155 @@ def api_delete_class(
     if not cls:
         raise HTTPException(status_code=404, detail="Class not found in this institution.")
 
-    stu_cnt = db.query(func.count(Student.id)).filter(
+    stu_rows = db.query(Student).filter(
         Student.institution_id == institution.id,
         Student.class_id == cls.id,
-    ).scalar() or 0
-    tt_cnt = db.query(func.count(TimetableEntry.id)).filter(
-        TimetableEntry.institution_id == institution.id,
-        TimetableEntry.class_id == cls.id,
-    ).scalar() or 0
-    if stu_cnt > 0 or tt_cnt > 0:
+    ).all()
+    stu_ids = [s.id for s in stu_rows]
+    stu_user_ids = [s.user_id for s in stu_rows]
+
+    tt_ids = [
+        t[0]
+        for t in db.query(TimetableEntry.id).filter(
+            TimetableEntry.institution_id == institution.id,
+            TimetableEntry.class_id == cls.id,
+        ).all()
+    ]
+
+    if not force and (len(stu_ids) > 0 or len(tt_ids) > 0):
         raise HTTPException(
             status_code=409,
             detail=(
                 f"Cannot remove class '{cls.name}' ({cls.code}) while it has "
-                f"{stu_cnt} enrolled student(s) and {tt_cnt} timetable slot(s)."
+                f"{len(stu_ids)} enrolled student(s) and {len(tt_ids)} timetable slot(s). "
+                "Pass force=true to permanently delete the class and all linked records."
             ),
         )
 
     cls_name = cls.name
     cls_code = cls.code
+
+    lec_ids = (
+        [
+            l[0]
+            for l in db.query(ScheduledLecture.id).filter(
+                ScheduledLecture.institution_id == institution.id,
+                ScheduledLecture.timetable_id.in_(tt_ids),
+            ).all()
+        ]
+        if tt_ids
+        else []
+    )
+    sess_ids = (
+        [
+            s[0]
+            for s in db.query(AttendanceSession.id).filter(
+                AttendanceSession.institution_id == institution.id,
+                AttendanceSession.scheduled_lecture_id.in_(lec_ids),
+            ).all()
+        ]
+        if lec_ids
+        else []
+    )
+
+    if sess_ids:
+        db.query(AttendanceRecord).filter(
+            AttendanceRecord.institution_id == institution.id,
+            AttendanceRecord.session_id.in_(sess_ids),
+        ).delete(synchronize_session=False)
+        db.query(SessionPresenceWindow).filter(
+            SessionPresenceWindow.institution_id == institution.id,
+            SessionPresenceWindow.session_id.in_(sess_ids),
+        ).delete(synchronize_session=False)
+        db.query(AttendanceSession).filter(
+            AttendanceSession.institution_id == institution.id,
+            AttendanceSession.id.in_(sess_ids),
+        ).delete(synchronize_session=False)
+
+    if lec_ids:
+        db.query(ScheduledLecture).filter(
+            ScheduledLecture.institution_id == institution.id,
+            ScheduledLecture.id.in_(lec_ids),
+        ).delete(synchronize_session=False)
+
+    if tt_ids:
+        db.query(TimetableEntry).filter(
+            TimetableEntry.institution_id == institution.id,
+            TimetableEntry.id.in_(tt_ids),
+        ).delete(synchronize_session=False)
+
+    if stu_ids:
+        db.query(AttendanceRecord).filter(
+            AttendanceRecord.institution_id == institution.id,
+            AttendanceRecord.student_id.in_(stu_ids),
+        ).delete(synchronize_session=False)
+        db.query(DeviceReplacementRequest).filter(
+            DeviceReplacementRequest.institution_id == institution.id,
+            DeviceReplacementRequest.student_id.in_(stu_ids),
+        ).delete(synchronize_session=False)
+        db.query(DeviceResetLog).filter(
+            DeviceResetLog.institution_id == institution.id,
+            DeviceResetLog.student_id.in_(stu_ids),
+        ).delete(synchronize_session=False)
+        db.query(Device).filter(
+            Device.institution_id == institution.id,
+            Device.student_id.in_(stu_ids),
+        ).delete(synchronize_session=False)
+        db.query(Student).filter(
+            Student.institution_id == institution.id,
+            Student.id.in_(stu_ids),
+        ).delete(synchronize_session=False)
+
+    if stu_user_ids:
+        db.query(UserSession).filter(
+            UserSession.institution_id == institution.id,
+            UserSession.user_id.in_(stu_user_ids),
+        ).update({UserSession.revoked_at: utc_now()}, synchronize_session=False)
+        db.query(InstitutionMembership).filter(
+            InstitutionMembership.institution_id == institution.id,
+            InstitutionMembership.role == MembershipRole.STUDENT.value,
+            InstitutionMembership.user_id.in_(stu_user_ids),
+        ).delete(synchronize_session=False)
+
     cr_memberships = db.query(InstitutionMembership).filter(
         InstitutionMembership.institution_id == institution.id,
         InstitutionMembership.role == MembershipRole.CLASS_CR.value,
         InstitutionMembership.cr_class_id == class_id,
     ).all()
     cr_user_ids = [m.user_id for m in cr_memberships]
+    if cr_user_ids:
+        db.query(UserSession).filter(
+            UserSession.institution_id == institution.id,
+            UserSession.user_id.in_(cr_user_ids),
+        ).update({UserSession.revoked_at: utc_now()}, synchronize_session=False)
     for m in cr_memberships:
         db.delete(m)
+
     db.delete(cls)
     db.flush()
-    for uid in cr_user_ids:
+
+    for uid in set(stu_user_ids + cr_user_ids):
         _cleanup_orphaned_user(db, uid, membership.user_id)
+
     db.add(AuditLog(
         institution_id=institution.id,
         user_id=membership.user_id,
-        action="CLASS_DELETED",
+        action="CLASS_FORCE_DELETED" if force else "CLASS_DELETED",
         entity="Class",
         entity_id=str(class_id),
-        details=f"Removed unused class '{cls_name}' ({cls_code}).",
+        details=(
+            f"Removed class '{cls_name}' ({cls_code}) "
+            f"(force={force}, students={len(stu_ids)}, slots={len(tt_ids)}, sessions={len(sess_ids)})."
+        ),
     ))
     db.commit()
     return {
         "deleted": True,
         "id": class_id,
+        "force": force,
+        "deleted_students": len(stu_ids),
+        "deleted_timetable_slots": len(tt_ids),
+        "deleted_sessions": len(sess_ids),
         "message": f"Removed class '{cls_name}' ({cls_code}).",
     }
 

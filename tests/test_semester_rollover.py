@@ -327,3 +327,82 @@ def test_promote_class_preserves_attendance_ends_timetable_and_handles_cr():
     finally:
         clear_tenant_context(db)
         db.close()
+
+
+def test_force_delete_in_use_class_cleans_dependencies_without_affecting_other_classes():
+    inst_id, sfx, adm_hdr = _setup_inst_and_admin()
+
+    db = SessionLocal()
+    try:
+        set_tenant_context(db, inst_id, is_platform_admin=False, local=False)
+        c_del = Class(
+            institution_id=inst_id, name="To Delete", code=f"DEL-{sfx}", semester="I", room_no="101",
+            academic_year="2026-27", term_start=datetime.date(2026, 7, 1), term_end=datetime.date(2026, 12, 31),
+        )
+        c_keep = Class(
+            institution_id=inst_id, name="To Keep", code=f"KEEP-{sfx}", semester="II", room_no="102",
+            academic_year="2026-27", term_start=datetime.date(2026, 7, 1), term_end=datetime.date(2026, 12, 31),
+        )
+        fac_u = User(email=f"fd.{sfx}@nsit.ac.in", password_hash=hash_password("Fac@1234"), full_name="Fac D", role="FACULTY", email_verified=True, is_active=True)
+        stu_u = User(email=f"sd.{sfx}@nsit.ac.in", password_hash=hash_password("Stu@1234"), full_name="Stu D", role="STUDENT", email_verified=True, is_active=True)
+        db.add_all([c_del, c_keep, fac_u, stu_u])
+        db.flush()
+        db.add(InstitutionMembership(user_id=fac_u.id, institution_id=inst_id, role="FACULTY", status="ACTIVE", is_default=True))
+        db.add(InstitutionMembership(user_id=stu_u.id, institution_id=inst_id, role="STUDENT", status="ACTIVE", is_default=True))
+        fac = Faculty(institution_id=inst_id, user_id=fac_u.id, employee_code=f"FD-{sfx}", department="CSE")
+        stu = Student(institution_id=inst_id, user_id=stu_u.id, enrollment_no=f"ED-{sfx}", roll_no="001", class_id=c_del.id, semester="I", branch="CSE")
+        sub = Subject(institution_id=inst_id, code=f"SD-{sfx}", name="Math", credits=3, subject_type="THEORY")
+        db.add_all([fac, stu, sub])
+        db.flush()
+        db.add(Device(institution_id=inst_id, student_id=stu.id, device_token=f"devd-{sfx}", status=DeviceStatus.ACTIVE.value))
+        tt = TimetableEntry(
+            institution_id=inst_id, class_id=c_del.id, subject_id=sub.id, faculty_id=fac.id,
+            day_of_week=0, start_time=datetime.time(9, 30), end_time=datetime.time(10, 25), room="101",
+            effective_from=datetime.date(2026, 7, 1), effective_until=datetime.date(2026, 12, 31),
+        )
+        db.add(tt)
+        db.flush()
+        lec = ScheduledLecture(
+            institution_id=inst_id, timetable_id=tt.id, date=datetime.date(2026, 9, 14),
+            scheduled_start=datetime.time(9, 30), scheduled_end=datetime.time(10, 25), status="COMPLETED",
+        )
+        db.add(lec)
+        db.flush()
+        sess = AttendanceSession(institution_id=inst_id, scheduled_lecture_id=lec.id, token=f"tokd-{sfx}", status="CLOSED")
+        db.add(sess)
+        db.flush()
+        db.add(AttendanceRecord(institution_id=inst_id, session_id=sess.id, student_id=stu.id, status="PRESENT", source="QR_SCAN"))
+        db.commit()
+        c_del_id, c_keep_id = c_del.id, c_keep.id
+    finally:
+        clear_tenant_context(db)
+        db.close()
+
+    # Assign CR to c_del
+    assert client.post(
+        f"/api/v1/institutions/current/classes/{c_del_id}/cr",
+        json={"email": f"crd.{sfx}@nsit.ac.in", "full_name": "CR D"},
+        headers=adm_hdr,
+    ).status_code == 200
+
+    # Default DELETE without force -> 409 Conflict
+    r_409 = client.delete(f"/api/v1/institutions/current/classes/{c_del_id}", headers=adm_hdr)
+    assert r_409.status_code == 409
+
+    # Force DELETE -> 200 OK and cleans all dependencies while leaving c_keep intact
+    r_200 = client.delete(f"/api/v1/institutions/current/classes/{c_del_id}?force=true", headers=adm_hdr)
+    assert r_200.status_code == 200, r_200.text
+    d = r_200.json()
+    assert d["deleted"] is True
+    assert d["deleted_students"] == 1
+    assert d["deleted_timetable_slots"] == 1
+    assert d["deleted_sessions"] == 1
+
+    db = SessionLocal()
+    try:
+        set_tenant_context(db, inst_id, is_platform_admin=False, local=False)
+        assert db.query(Class).filter(Class.id == c_del_id).first() is None
+        assert db.query(Class).filter(Class.id == c_keep_id).first() is not None
+    finally:
+        clear_tenant_context(db)
+        db.close()
