@@ -482,6 +482,8 @@ async def api_bulk_preview(
     file: UploadFile = File(...),
     import_type: str = Form("STUDENT"),
     column_mapping: Optional[str] = Form(None),
+    on_existing: str = Form("create_only"),
+    replace_existing_timetable: bool = Form(False),
     db: Session = Depends(get_db),
     institution: Institution = Depends(get_active_institution),
     membership: InstitutionMembership = Depends(require_institution_admin),
@@ -501,6 +503,8 @@ async def api_bulk_preview(
         file_bytes=content,
         filename=file.filename or "upload.csv",
         column_mapping=mapping_dict,
+        on_existing=on_existing,
+        replace_existing_timetable=replace_existing_timetable,
     )
 
 
@@ -511,6 +515,8 @@ async def api_bulk_commit(
     import_type: str = Form("STUDENT"),
     column_mapping: Optional[str] = Form(None),
     onboarding_mode: str = Form("invite"),
+    on_existing: str = Form("create_only"),
+    replace_existing_timetable: bool = Form(False),
     async_mode: bool = Form(False),
     db: Session = Depends(get_db),
     institution: Institution = Depends(get_active_institution),
@@ -532,34 +538,37 @@ async def api_bulk_commit(
         file_bytes=content,
         filename=file.filename or "upload.csv",
         column_mapping=mapping_dict,
+        on_existing=on_existing,
+        replace_existing_timetable=replace_existing_timetable,
     )
 
-    # Do not lock file_hash with an empty failed import when zero rows are valid
+    # Do not lock file_hash with an empty failed import when zero rows are actionable
     if preview["valid_count"] == 0:
         raise HTTPException(
             status_code=400,
-            detail="No valid rows found in uploaded file. Fix the reported validation errors before committing.",
+            detail="No new or updatable rows found in uploaded file. Fix the reported validation errors before committing.",
         )
 
-    # Idempotency check by (institution_id, import_type, file_hash) — only replay jobs that actually imported rows
-    existing_job = db.query(BulkImportJob).filter(
-        BulkImportJob.institution_id == institution.id,
-        BulkImportJob.import_type == preview["import_type"],
-        BulkImportJob.file_hash == preview["file_hash"],
-        BulkImportJob.status == BulkImportStatus.COMPLETED.value,
-        BulkImportJob.success_count > 0,
-    ).first()
-    if existing_job:
-        return {
-            "job_id": existing_job.id,
-            "idempotent_replay": True,
-            "status": existing_job.status,
-            "total_rows": existing_job.total_rows,
-            "success_count": existing_job.success_count,
-            "skipped_count": existing_job.skipped_count,
-            "error_count": existing_job.error_count,
-            "errors": json.loads(existing_job.errors_json or "[]"),
-        }
+    # Idempotency check applies to create_only mode; upsert mode intentionally updates existing cohorts
+    if preview["on_existing"] != "upsert":
+        existing_job = db.query(BulkImportJob).filter(
+            BulkImportJob.institution_id == institution.id,
+            BulkImportJob.import_type == preview["import_type"],
+            BulkImportJob.file_hash == preview["file_hash"],
+            BulkImportJob.status == BulkImportStatus.COMPLETED.value,
+            BulkImportJob.success_count > 0,
+        ).first()
+        if existing_job:
+            return {
+                "job_id": existing_job.id,
+                "idempotent_replay": True,
+                "status": existing_job.status,
+                "total_rows": existing_job.total_rows,
+                "success_count": existing_job.success_count,
+                "skipped_count": existing_job.skipped_count,
+                "error_count": existing_job.error_count,
+                "errors": json.loads(existing_job.errors_json or "[]"),
+            }
 
     job = BulkImportJob(
         institution_id=institution.id,
@@ -586,6 +595,8 @@ async def api_bulk_commit(
                 preview["filename"],
                 mapping_dict,
                 onboarding_mode,
+                preview["on_existing"],
+                preview["replace_existing_timetable"],
             )
             return {
                 "job_id": job.id,
@@ -605,6 +616,8 @@ async def api_bulk_commit(
         filename=preview["filename"],
         column_mapping=mapping_dict,
         onboarding_mode=onboarding_mode,
+        on_existing=preview["on_existing"],
+        replace_existing_timetable=preview["replace_existing_timetable"],
     )
     return {
         "job_id": completed.id,
@@ -612,6 +625,8 @@ async def api_bulk_commit(
         "status": completed.status,
         "total_rows": completed.total_rows,
         "success_count": completed.success_count,
+        "created_count": getattr(completed, "_created_count", completed.success_count),
+        "updated_count": getattr(completed, "_updated_count", 0),
         "skipped_count": completed.skipped_count,
         "error_count": completed.error_count,
         "errors": json.loads(completed.errors_json or "[]"),

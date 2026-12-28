@@ -101,10 +101,15 @@ def preview_bulk_import(
     filename: str,
     column_mapping: Optional[Dict[str, str]] = None,
     max_preview_rows: Optional[int] = 100,
+    on_existing: str = "create_only",
+    replace_existing_timetable: bool = False,
 ) -> Dict[str, Any]:
     itype = (import_type or "").strip().upper()
     if itype not in ("STUDENT", "FACULTY", "TIMETABLE"):
         raise HTTPException(status_code=400, detail="import_type must be STUDENT, FACULTY, or TIMETABLE.")
+    conflict_mode = (on_existing or "create_only").strip().lower()
+    if conflict_mode not in ("create_only", "upsert"):
+        conflict_mode = "create_only"
 
     raw_rows = _parse_table_bytes(file_bytes, filename)
     if not raw_rows:
@@ -146,14 +151,31 @@ def preview_bulk_import(
                 except Exception:
                     pass
 
-    existing_enrollments = {
-        row[0].strip().lower()
-        for row in db.query(Student.enrollment_no).filter(Student.institution_id == institution_id).all()
-    }
-    existing_emp_codes = {
-        row[0].strip().lower()
-        for row in db.query(Faculty.employee_code).filter(Faculty.institution_id == institution_id).all()
-    }
+    existing_students = (
+        db.query(Student)
+        .join(User, Student.user_id == User.id)
+        .filter(Student.institution_id == institution_id)
+        .all()
+    )
+    student_by_enroll = {s.enrollment_no.strip().lower(): s for s in existing_students}
+    student_by_email = {s.user.email.strip().lower(): s for s in existing_students if s.user}
+    existing_enrollments = set(student_by_enroll.keys())
+
+    existing_faculties = (
+        db.query(Faculty)
+        .join(User, Faculty.user_id == User.id)
+        .filter(Faculty.institution_id == institution_id)
+        .all()
+    )
+    faculty_by_emp_code = {f.employee_code.strip().lower(): f for f in existing_faculties}
+    faculty_by_email = {f.user.email.strip().lower(): f for f in existing_faculties if f.user}
+    existing_emp_codes = set(faculty_by_emp_code.keys())
+
+    existing_slots = {}
+    if itype == "TIMETABLE":
+        for sl in db.query(TimetableEntry).filter(TimetableEntry.institution_id == institution_id).all():
+            existing_slots[(sl.class_id, sl.subject_id, sl.day_of_week, sl.start_time.strftime("%H:%M"))] = sl
+
     existing_member_emails = {
         row[0].strip().lower()
         for row in (
@@ -173,6 +195,9 @@ def preview_bulk_import(
     preview_rows = []
     errors = []
     valid_count = 0
+    new_count = 0
+    update_count = 0
+    unchanged_count = 0
     duplicate_count = 0
 
     for idx, raw in enumerate(raw_rows, start=2):
@@ -262,6 +287,31 @@ def preview_bulk_import(
 
             email = f"{sub_code or 'SUB'}@day{day_val if day_val is not None else '?'}-{st_str}"
             full_name = sub_name or (resolved_sub.name if resolved_sub else sub_code)
+            existing_slot = None
+            row_action = "create"
+            if (
+                not replace_existing_timetable
+                and resolved_cls is not None
+                and resolved_sub is not None
+                and day_val is not None
+                and st_time is not None
+            ):
+                existing_slot = existing_slots.get(
+                    (resolved_cls.id, resolved_sub.id, day_val, st_time.strftime("%H:%M"))
+                )
+                if existing_slot is not None:
+                    if conflict_mode == "upsert":
+                        changed = (
+                            existing_slot.faculty_id != (resolved_fac.id if resolved_fac else None)
+                            or existing_slot.end_time != et_time
+                            or existing_slot.room != room
+                            or existing_slot.effective_from != eff_from
+                            or existing_slot.effective_until != eff_until
+                        )
+                        row_action = "update" if changed else "skip"
+                    else:
+                        row_action = "skip"
+
             meta = {
                 "class_id": resolved_cls.id if resolved_cls else None,
                 "class_code": resolved_cls.code if resolved_cls else class_code,
@@ -279,10 +329,12 @@ def preview_bulk_import(
                 "room": room,
                 "effective_from": eff_from.isoformat(),
                 "effective_until": eff_until.isoformat(),
+                "existing_timetable_id": existing_slot.id if existing_slot else None,
             }
         else:
             email = row.get("email", "").strip().lower()
             full_name = row.get("full_name") or row.get("name") or ""
+            row_action = "create"
 
             if not email or not EMAIL_RE.match(email):
                 row_errors.append("Invalid or missing email")
@@ -291,7 +343,7 @@ def preview_bulk_import(
             if email in seen_emails:
                 row_errors.append("Duplicate email in uploaded file")
                 duplicate_count += 1
-            elif email in existing_member_emails:
+            elif conflict_mode == "create_only" and email in existing_member_emails:
                 row_errors.append("Email already belongs to an active member")
                 duplicate_count += 1
 
@@ -303,11 +355,29 @@ def preview_bulk_import(
                 semester = row.get("semester") or "I"
                 branch = row.get("branch") or "General"
 
+                matched_student = None
                 if not enroll:
                     row_errors.append("Missing enrollment_no")
-                elif enroll.lower() in seen_ids or enroll.lower() in existing_enrollments:
-                    row_errors.append(f"Duplicate enrollment_no: {enroll}")
+                elif enroll.lower() in seen_ids:
+                    row_errors.append(f"Duplicate enrollment_no in file: {enroll}")
                     duplicate_count += 1
+                elif conflict_mode == "create_only":
+                    if enroll.lower() in existing_enrollments:
+                        row_errors.append(f"Duplicate enrollment_no: {enroll}")
+                        duplicate_count += 1
+                else:
+                    s_by_enr = student_by_enroll.get(enroll.lower())
+                    s_by_em = student_by_email.get(email) if email else None
+                    if s_by_enr and s_by_em and s_by_enr.id != s_by_em.id:
+                        row_errors.append(
+                            f"Conflict: email '{email}' and enrollment_no '{enroll}' belong to two different students"
+                        )
+                    elif email in existing_member_emails and not s_by_enr and not s_by_em:
+                        row_errors.append("Email already belongs to another member (non-student) in this institution")
+                    else:
+                        matched_student = s_by_enr or s_by_em
+                        if matched_student:
+                            row_action = "update"
 
                 resolved_cls = None
                 auto_create_cls = False
@@ -333,6 +403,7 @@ def preview_bulk_import(
                     "auto_create_class": auto_create_cls,
                     "semester": semester,
                     "branch": branch,
+                    "existing_student_id": matched_student.id if matched_student else None,
                 }
                 if enroll:
                     seen_ids.add(enroll.lower())
@@ -340,17 +411,36 @@ def preview_bulk_import(
                 emp_code = row.get("employee_code") or row.get("emp_code") or ""
                 dept = row.get("department") or ""
                 abbrev = row.get("abbreviation") or ""
+                matched_faculty = None
                 if not emp_code:
                     row_errors.append("Missing employee_code")
-                elif emp_code.lower() in seen_ids or emp_code.lower() in existing_emp_codes:
-                    row_errors.append(f"Duplicate employee_code: {emp_code}")
+                elif emp_code.lower() in seen_ids:
+                    row_errors.append(f"Duplicate employee_code in file: {emp_code}")
                     duplicate_count += 1
+                elif conflict_mode == "create_only":
+                    if emp_code.lower() in existing_emp_codes:
+                        row_errors.append(f"Duplicate employee_code: {emp_code}")
+                        duplicate_count += 1
+                else:
+                    f_by_code = faculty_by_emp_code.get(emp_code.lower())
+                    f_by_em = faculty_by_email.get(email) if email else None
+                    if f_by_code and f_by_em and f_by_code.id != f_by_em.id:
+                        row_errors.append(
+                            f"Conflict: email '{email}' and employee_code '{emp_code}' belong to two different faculty"
+                        )
+                    elif email in existing_member_emails and not f_by_code and not f_by_em:
+                        row_errors.append("Email already belongs to another member (non-faculty) in this institution")
+                    else:
+                        matched_faculty = f_by_code or f_by_em
+                        if matched_faculty:
+                            row_action = "update"
                 if not dept:
                     row_errors.append("Missing department")
                 meta = {
                     "employee_code": emp_code,
                     "department": dept,
                     "abbreviation": abbrev or None,
+                    "existing_faculty_id": matched_faculty.id if matched_faculty else None,
                 }
                 if emp_code:
                     seen_ids.add(emp_code.lower())
@@ -360,8 +450,16 @@ def preview_bulk_import(
 
         is_valid = len(row_errors) == 0
         if is_valid:
-            valid_count += 1
+            if row_action == "create":
+                new_count += 1
+                valid_count += 1
+            elif row_action == "update":
+                update_count += 1
+                valid_count += 1
+            else:
+                unchanged_count += 1
         else:
+            row_action = "error"
             errors.append({"row_number": idx, "email": email, "errors": row_errors})
 
         preview_rows.append({
@@ -369,6 +467,7 @@ def preview_bulk_import(
             "email": email,
             "full_name": full_name,
             "role": itype,
+            "action": row_action,
             "metadata": meta,
             "valid": is_valid,
             "errors": row_errors,
@@ -376,10 +475,15 @@ def preview_bulk_import(
 
     return {
         "import_type": itype,
+        "on_existing": conflict_mode,
+        "replace_existing_timetable": bool(replace_existing_timetable),
         "filename": filename,
         "file_hash": hashlib.sha256(file_bytes).hexdigest(),
         "total_rows": len(raw_rows),
         "valid_count": valid_count,
+        "new_count": new_count,
+        "update_count": update_count,
+        "unchanged_count": unchanged_count,
         "error_count": len(errors),
         "duplicate_count": duplicate_count,
         "auto_create_classes": sorted(auto_create_classes),
@@ -398,6 +502,8 @@ def execute_bulk_import_job(
     filename: str,
     column_mapping: Optional[Dict[str, str]] = None,
     onboarding_mode: str = "invite",
+    on_existing: str = "create_only",
+    replace_existing_timetable: bool = False,
 ) -> BulkImportJob:
     set_tenant_context(db, institution_id, is_platform_admin=False)
     job = db.query(BulkImportJob).filter(
@@ -411,14 +517,19 @@ def execute_bulk_import_job(
     db.commit()
 
     preview = preview_bulk_import(
-        db, institution_id, import_type, file_bytes, filename, column_mapping, max_preview_rows=None
+        db, institution_id, import_type, file_bytes, filename, column_mapping,
+        max_preview_rows=None,
+        on_existing=on_existing,
+        replace_existing_timetable=replace_existing_timetable,
     )
     success_count = 0
+    updated_count = 0
     skipped_count = 0
     row_errors = list(preview["errors"])
     generated_invites: List[Dict[str, Any]] = []
     generated_credentials: List[Dict[str, Any]] = []
     mode = (onboarding_mode or "invite").strip().lower()
+    conflict_mode = preview["on_existing"]
     itype = preview["import_type"]
 
     subject_cache: Dict[str, Subject] = {}
@@ -476,13 +587,26 @@ def execute_bulk_import_job(
         m["class_id"] = new_cls.id
         return new_cls.id
 
+    closed_timetable_classes = set()
+
     for item in preview["preview_rows"]:
-        if not item["valid"]:
+        if not item["valid"] or item.get("action") == "skip":
             skipped_count += 1
             continue
         if itype == "TIMETABLE":
             m = item["metadata"]
-            _ensure_class_for_row(m)
+            target_cid = _ensure_class_for_row(m)
+            if replace_existing_timetable and target_cid and target_cid not in closed_timetable_classes:
+                cutoff = datetime.date.fromisoformat(m["effective_from"]) - datetime.timedelta(days=1)
+                for old_slot in db.query(TimetableEntry).filter(
+                    TimetableEntry.institution_id == institution_id,
+                    TimetableEntry.class_id == target_cid,
+                    TimetableEntry.effective_until > cutoff,
+                ).all():
+                    old_slot.effective_until = cutoff
+                db.flush()
+                closed_timetable_classes.add(target_cid)
+
             sub_code = (m.get("subject_code") or "").strip()
             sub = subject_cache.get(sub_code.lower())
             if not sub:
@@ -496,18 +620,43 @@ def execute_bulk_import_job(
                 db.add(sub)
                 db.flush()
                 subject_cache[sub_code.lower()] = sub
+            elif conflict_mode == "upsert":
+                if m.get("subject_name"):
+                    sub.name = m["subject_name"]
+                if m.get("credits"):
+                    sub.credits = int(m["credits"])
+                if m.get("subject_type"):
+                    sub.subject_type = m["subject_type"]
+                db.flush()
 
             st_t = _parse_time_hhmm(m["start_time"])
             et_t = _parse_time_hhmm(m["end_time"])
-            existing_slot = db.query(TimetableEntry).filter(
-                TimetableEntry.institution_id == institution_id,
-                TimetableEntry.class_id == m["class_id"],
-                TimetableEntry.subject_id == sub.id,
-                TimetableEntry.day_of_week == int(m["day_of_week"]),
-                TimetableEntry.start_time == st_t,
-            ).first()
+            existing_slot = None
+            if m.get("existing_timetable_id"):
+                existing_slot = db.query(TimetableEntry).filter(
+                    TimetableEntry.id == m["existing_timetable_id"],
+                    TimetableEntry.institution_id == institution_id,
+                ).first()
+            if not existing_slot and not replace_existing_timetable:
+                existing_slot = db.query(TimetableEntry).filter(
+                    TimetableEntry.institution_id == institution_id,
+                    TimetableEntry.class_id == m["class_id"],
+                    TimetableEntry.subject_id == sub.id,
+                    TimetableEntry.day_of_week == int(m["day_of_week"]),
+                    TimetableEntry.start_time == st_t,
+                ).first()
             if existing_slot:
-                skipped_count += 1
+                if conflict_mode == "upsert":
+                    existing_slot.faculty_id = m["faculty_id"]
+                    existing_slot.end_time = et_t
+                    existing_slot.room = m["room"]
+                    existing_slot.effective_from = datetime.date.fromisoformat(m["effective_from"])
+                    existing_slot.effective_until = datetime.date.fromisoformat(m["effective_until"])
+                    db.flush()
+                    updated_count += 1
+                    success_count += 1
+                else:
+                    skipped_count += 1
                 continue
 
             db.add(TimetableEntry(
@@ -528,6 +677,38 @@ def execute_bulk_import_job(
             try:
                 if itype == "STUDENT":
                     _ensure_class_for_row(item["metadata"])
+
+                if item.get("action") == "update" and conflict_mode == "upsert":
+                    if itype == "STUDENT" and item["metadata"].get("existing_student_id"):
+                        stu = db.query(Student).filter(
+                            Student.id == item["metadata"]["existing_student_id"],
+                            Student.institution_id == institution_id,
+                        ).first()
+                        if stu:
+                            stu.class_id = int(item["metadata"]["class_id"])
+                            stu.semester = item["metadata"]["semester"]
+                            stu.roll_no = item["metadata"]["roll_no"]
+                            stu.branch = item["metadata"]["branch"]
+                            if stu.user and item["full_name"]:
+                                stu.user.full_name = item["full_name"]
+                            db.flush()
+                            updated_count += 1
+                            success_count += 1
+                            continue
+                    elif itype == "FACULTY" and item["metadata"].get("existing_faculty_id"):
+                        fac = db.query(Faculty).filter(
+                            Faculty.id == item["metadata"]["existing_faculty_id"],
+                            Faculty.institution_id == institution_id,
+                        ).first()
+                        if fac:
+                            fac.department = item["metadata"]["department"]
+                            fac.abbreviation = item["metadata"]["abbreviation"]
+                            if fac.user and item["full_name"]:
+                                fac.user.full_name = item["full_name"]
+                            db.flush()
+                            updated_count += 1
+                            success_count += 1
+                            continue
                 if mode == "direct":
                     acct = create_direct_account(
                         db=db,
@@ -598,6 +779,8 @@ def execute_bulk_import_job(
     db.refresh(job)
     job._generated_invites = generated_invites
     job._generated_credentials = generated_credentials
+    job._updated_count = updated_count
+    job._created_count = max(0, success_count - updated_count)
     return job
 
 
@@ -610,6 +793,8 @@ def run_bulk_import_background(
     filename: str,
     column_mapping: Optional[Dict[str, str]] = None,
     onboarding_mode: str = "invite",
+    on_existing: str = "create_only",
+    replace_existing_timetable: bool = False,
 ):
     db = SessionLocal()
     try:
@@ -617,6 +802,8 @@ def run_bulk_import_background(
             db, job_id, institution_id, uploaded_by_user_id,
             import_type, file_bytes, filename, column_mapping,
             onboarding_mode=onboarding_mode,
+            on_existing=on_existing,
+            replace_existing_timetable=replace_existing_timetable,
         )
     except Exception as exc:
         job = db.query(BulkImportJob).filter(BulkImportJob.id == job_id).first()

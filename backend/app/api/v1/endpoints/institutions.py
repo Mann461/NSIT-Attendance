@@ -16,7 +16,8 @@ from app.models.schema import (
 )
 from app.schemas.pydantic_models import (
     InstitutionRegisterRequest, InstitutionSettingsUpdateRequest,
-    ClassCreateRequest, ClassCRAssignRequest, SubjectCreateRequest, TimetableCreateRequest,
+    ClassCreateRequest, ClassCRAssignRequest, ClassPromoteRequest,
+    SubjectCreateRequest, TimetableCreateRequest,
     StudentUpdateRequest, FacultyUpdateRequest,
 )
 from app.auth.deps import (
@@ -440,6 +441,180 @@ def api_remove_class_cr(
     ))
     db.commit()
     return {"deleted": True, "class_id": class_id, "message": f"Removed Class CR '{target_email}'."}
+
+
+@router.post("/current/classes/{class_id}/promote")
+def api_promote_class(
+    class_id: int,
+    req: ClassPromoteRequest,
+    db: Session = Depends(get_db),
+    institution: Institution = Depends(get_active_institution),
+    membership: InstitutionMembership = Depends(require_institution_admin),
+):
+    """
+    Promotes a class cohort (or selected students) to a target semester/class while
+    preserving passwords, bound devices, and all past attendance history.
+    """
+    src_cls = db.query(Class).filter(
+        Class.id == class_id,
+        Class.institution_id == institution.id,
+    ).first()
+    if not src_cls:
+        raise HTTPException(status_code=404, detail="Source class not found in this institution.")
+
+    cr_action = (req.cr_action or "reset").strip().lower()
+    if cr_action not in ("reset", "transfer"):
+        raise HTTPException(status_code=400, detail="cr_action must be 'reset' or 'transfer'.")
+
+    tt_action = (req.timetable_action or "end").strip().lower()
+    if tt_action not in ("end", "copy", "keep"):
+        raise HTTPException(status_code=400, detail="timetable_action must be 'end', 'copy', or 'keep'.")
+
+    if req.target_class_id is not None:
+        if req.target_class_id == src_cls.id:
+            raise HTTPException(status_code=400, detail="Target class must be different from source class.")
+        target_cls = db.query(Class).filter(
+            Class.id == req.target_class_id,
+            Class.institution_id == institution.id,
+        ).first()
+        if not target_cls:
+            raise HTTPException(status_code=404, detail="Target class not found in this institution.")
+    else:
+        code = (req.new_code or "").strip()
+        name = (req.new_name or code).strip()
+        sem = (req.new_semester or "").strip()
+        if not code or not sem:
+            raise HTTPException(
+                status_code=400,
+                detail="Provide target_class_id or new_code and new_semester to create the next class.",
+            )
+        dup_cls = db.query(Class).filter(
+            Class.institution_id == institution.id,
+            Class.code == code,
+        ).first()
+        if dup_cls:
+            raise HTTPException(status_code=409, detail=f"Class code '{code}' already exists.")
+        today = datetime.date.today()
+        t_start = req.new_term_start or today
+        t_end = req.new_term_end or (t_start + datetime.timedelta(days=180))
+        target_cls = Class(
+            institution_id=institution.id,
+            name=name,
+            code=code,
+            department=src_cls.department,
+            semester=sem,
+            room_no=(req.new_room_no or src_cls.room_no or "TBD").strip(),
+            academic_year=(req.new_academic_year or src_cls.academic_year or "2026-27").strip(),
+            term_start=t_start,
+            term_end=t_end,
+        )
+        db.add(target_cls)
+        db.flush()
+
+    # Move students (passwords, devices, and past AttendanceRecords remain intact)
+    stu_q = db.query(Student).filter(
+        Student.institution_id == institution.id,
+        Student.class_id == src_cls.id,
+    )
+    if req.student_ids is not None:
+        if not req.student_ids:
+            stu_list = []
+        else:
+            stu_list = stu_q.filter(Student.id.in_(req.student_ids)).all()
+    else:
+        stu_list = stu_q.all()
+
+    for s in stu_list:
+        s.class_id = target_cls.id
+        s.semester = target_cls.semester
+
+    # Handle timetable entries
+    copied_slots = 0
+    ended_slots = 0
+    if tt_action in ("end", "copy"):
+        cutoff = target_cls.term_start - datetime.timedelta(days=1)
+        src_slots = db.query(TimetableEntry).filter(
+            TimetableEntry.institution_id == institution.id,
+            TimetableEntry.class_id == src_cls.id,
+        ).all()
+        for sl in src_slots:
+            if sl.effective_until > cutoff:
+                sl.effective_until = cutoff
+                ended_slots += 1
+            if tt_action == "copy":
+                dup_slot = db.query(TimetableEntry).filter(
+                    TimetableEntry.institution_id == institution.id,
+                    TimetableEntry.class_id == target_cls.id,
+                    TimetableEntry.subject_id == sl.subject_id,
+                    TimetableEntry.day_of_week == sl.day_of_week,
+                    TimetableEntry.start_time == sl.start_time,
+                ).first()
+                if not dup_slot:
+                    db.add(TimetableEntry(
+                        institution_id=institution.id,
+                        class_id=target_cls.id,
+                        subject_id=sl.subject_id,
+                        faculty_id=sl.faculty_id,
+                        day_of_week=sl.day_of_week,
+                        start_time=sl.start_time,
+                        end_time=sl.end_time,
+                        room=sl.room,
+                        effective_from=target_cls.term_start,
+                        effective_until=target_cls.term_end,
+                    ))
+                    copied_slots += 1
+
+    # Handle Class CR membership
+    src_crs = db.query(InstitutionMembership).filter(
+        InstitutionMembership.institution_id == institution.id,
+        InstitutionMembership.role == MembershipRole.CLASS_CR.value,
+        InstitutionMembership.cr_class_id == src_cls.id,
+    ).all()
+    cr_summary = "none"
+    if src_crs:
+        if cr_action == "transfer":
+            existing_target_cr = db.query(InstitutionMembership).filter(
+                InstitutionMembership.institution_id == institution.id,
+                InstitutionMembership.role == MembershipRole.CLASS_CR.value,
+                InstitutionMembership.cr_class_id == target_cls.id,
+            ).first()
+            if existing_target_cr:
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"Target class '{target_cls.code}' already has a CR assigned.",
+                )
+            src_crs[0].cr_class_id = target_cls.id
+            cr_summary = "transferred"
+        else:
+            for cm in src_crs:
+                cm.role = MembershipRole.STUDENT.value
+                cm.cr_class_id = None
+            cr_summary = "reset_to_student"
+
+    db.add(AuditLog(
+        institution_id=institution.id,
+        user_id=membership.user_id,
+        action="CLASS_PROMOTED",
+        entity="Class",
+        entity_id=str(target_cls.id),
+        details=(
+            f"Promoted {len(stu_list)} student(s) from '{src_cls.code}' to '{target_cls.code}' "
+            f"(timetable={tt_action}, ended={ended_slots}, copied={copied_slots}, cr={cr_summary})."
+        ),
+    ))
+    db.commit()
+
+    return {
+        "source_class_id": src_cls.id,
+        "target_class_id": target_cls.id,
+        "target_class_code": target_cls.code,
+        "target_class_name": target_cls.name,
+        "promoted_students": len(stu_list),
+        "ended_timetable_slots": ended_slots,
+        "copied_timetable_slots": copied_slots,
+        "cr_status": cr_summary,
+        "message": f"Promoted {len(stu_list)} student(s) to {target_cls.name} ({target_cls.code}).",
+    }
 
 
 @router.get("/current/subjects")

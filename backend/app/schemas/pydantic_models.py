@@ -140,6 +140,20 @@ class ClassCRAssignRequest(BaseModel):
     full_name: str = Field(..., min_length=2, max_length=120)
 
 
+class ClassPromoteRequest(BaseModel):
+    target_class_id: Optional[int] = None
+    new_name: Optional[str] = Field(None, min_length=2, max_length=120)
+    new_code: Optional[str] = Field(None, min_length=2, max_length=60)
+    new_semester: Optional[str] = Field(None, min_length=1, max_length=20)
+    new_room_no: Optional[str] = Field(None, min_length=1, max_length=32)
+    new_academic_year: Optional[str] = Field("2026-27", min_length=4, max_length=32)
+    new_term_start: Optional[datetime.date] = None
+    new_term_end: Optional[datetime.date] = None
+    student_ids: Optional[List[int]] = None
+    cr_action: str = Field("reset")  # "reset" | "transfer"
+    timetable_action: str = Field("end")  # "end" | "copy" | "keep"
+
+
 # --- Institution & Onboarding Schemas ---
 class InstitutionRegisterRequest(BaseModel):
     name: str = Field(..., min_length=2, max_length=255)

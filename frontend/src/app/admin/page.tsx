@@ -116,6 +116,8 @@ export default function InstitutionAdminPage() {
   // Bulk import
   const [bulkType, setBulkType] = useState<"STUDENT" | "FACULTY" | "TIMETABLE">("STUDENT");
   const [bulkMode, setBulkMode] = useState<"direct" | "invite">("direct");
+  const [bulkOnExisting, setBulkOnExisting] = useState<"create_only" | "upsert">("upsert");
+  const [replaceTimetable, setReplaceTimetable] = useState<boolean>(false);
   const [bulkFile, setBulkFile] = useState<File | null>(null);
   const [bulkPreview, setBulkPreview] = useState<any>(null);
   const [bulkLoading, setBulkLoading] = useState(false);
@@ -148,6 +150,23 @@ export default function InstitutionAdminPage() {
   const [crEmail, setCrEmail] = useState("");
   const [crName, setCrName] = useState("");
   const [submittingCr, setSubmittingCr] = useState(false);
+  const [promoteModalClass, setPromoteModalClass] = useState<any>(null);
+  const [promoteMode, setPromoteMode] = useState<"new" | "existing">("new");
+  const [promoteTargetId, setPromoteTargetId] = useState("");
+  const [promoteName, setPromoteName] = useState("");
+  const [promoteCode, setPromoteCode] = useState("");
+  const [promoteSem, setPromoteSem] = useState("");
+  const [promoteRoom, setPromoteRoom] = useState("");
+  const [promoteYear, setPromoteYear] = useState("2026-27");
+  const [promoteStart, setPromoteStart] = useState(() => new Date().toISOString().slice(0, 10));
+  const [promoteEnd, setPromoteEnd] = useState(() => {
+    const d = new Date();
+    d.setMonth(d.getMonth() + 6);
+    return d.toISOString().slice(0, 10);
+  });
+  const [promoteTtAction, setPromoteTtAction] = useState<"end" | "copy" | "keep">("end");
+  const [promoteTransferCr, setPromoteTransferCr] = useState(false);
+  const [promoting, setPromoting] = useState(false);
   const [subCode, setSubCode] = useState("");
   const [subName, setSubName] = useState("");
   const [subType, setSubType] = useState("THEORY");
@@ -471,6 +490,8 @@ export default function InstitutionAdminPage() {
       const fd = new FormData();
       fd.append("file", bulkFile);
       fd.append("import_type", bulkType);
+      fd.append("on_existing", bulkOnExisting);
+      fd.append("replace_existing_timetable", String(bulkType === "TIMETABLE" && replaceTimetable));
       const res = await fetchWithAuth("/api/v1/onboarding/bulk/preview", { method: "POST", body: fd });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
@@ -491,6 +512,8 @@ export default function InstitutionAdminPage() {
       fd.append("file", bulkFile);
       fd.append("import_type", bulkType);
       fd.append("onboarding_mode", bulkType === "TIMETABLE" ? "invite" : bulkMode);
+      fd.append("on_existing", bulkOnExisting);
+      fd.append("replace_existing_timetable", String(bulkType === "TIMETABLE" && replaceTimetable));
       fd.append("async_mode", "false");
       const res = await fetchWithAuth("/api/v1/onboarding/bulk/commit", { method: "POST", body: fd });
       const data = await res.json().catch(() => ({}));
@@ -506,7 +529,7 @@ export default function InstitutionAdminPage() {
       } else {
         toast.success(
           "Import completed",
-          `${data.success_count ?? 0} created, ${data.skipped_count ?? 0} skipped.`
+          `${data.created_count ?? data.success_count ?? 0} created, ${data.updated_count ?? 0} promoted/updated, ${data.skipped_count ?? 0} skipped.`
         );
       }
       if (Array.isArray(data.generated_credentials) && data.generated_credentials.length > 0) {
@@ -659,6 +682,44 @@ export default function InstitutionAdminPage() {
     }
     toast.success("Class CR removed", d.message || `Removed CR from ${classCode}.`);
     await loadAll();
+  };
+
+  const handlePromoteClass = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!promoteModalClass) return;
+    setPromoting(true);
+    try {
+      const payload: Record<string, any> = {
+        cr_action: promoteTransferCr ? "transfer" : "reset",
+        timetable_action: promoteTtAction,
+      };
+      if (promoteMode === "existing") {
+        payload.target_class_id = Number(promoteTargetId);
+      } else {
+        payload.new_name = promoteName.trim() || promoteCode.trim();
+        payload.new_code = promoteCode.trim();
+        payload.new_semester = promoteSem.trim();
+        payload.new_room_no = promoteRoom.trim() || promoteModalClass.room_no || "TBD";
+        payload.new_academic_year = promoteYear.trim() || "2026-27";
+        payload.new_term_start = promoteStart;
+        payload.new_term_end = promoteEnd;
+      }
+      const res = await fetchWithAuth(`/api/v1/institutions/current/classes/${promoteModalClass.id}/promote`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast.error("Promote failed", formatApiError(d?.detail));
+        return;
+      }
+      toast.success("Class promoted", d.message);
+      setPromoteModalClass(null);
+      await loadAll();
+    } finally {
+      setPromoting(false);
+    }
   };
 
   const handleCreateSubject = async (e: React.FormEvent) => {
@@ -1546,10 +1607,13 @@ export default function InstitutionAdminPage() {
                 </p>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                 <select
                   value={bulkType}
-                  onChange={(e) => setBulkType(e.target.value as any)}
+                  onChange={(e) => {
+                    setBulkType(e.target.value as any);
+                    setBulkPreview(null);
+                  }}
                   className={fieldSelectClass}
                 >
                   <option value="STUDENT">Student Roster</option>
@@ -1566,6 +1630,18 @@ export default function InstitutionAdminPage() {
                     <option value="invite">Generate Activation Invite Links</option>
                   </select>
                 )}
+                <select
+                  aria-label="Conflict handling mode"
+                  value={bulkOnExisting}
+                  onChange={(e) => {
+                    setBulkOnExisting(e.target.value as any);
+                    setBulkPreview(null);
+                  }}
+                  className={fieldSelectClass}
+                >
+                  <option value="upsert">Update &amp; Promote Existing (Keep History)</option>
+                  <option value="create_only">Skip / Reject Duplicates (Create Only)</option>
+                </select>
                 <input
                   type="file"
                   accept=".csv,.xlsx"
@@ -1576,6 +1652,21 @@ export default function InstitutionAdminPage() {
                   className={`${fieldInputClass} !py-1.5 !text-xs file:mr-3 file:rounded-lg file:border-0 file:bg-[#EEF2FF] file:px-3 file:py-1 file:text-xs file:font-medium file:text-[#4F46E5] hover:file:bg-[#E0E7FF]`}
                 />
               </div>
+
+              {bulkType === "TIMETABLE" && (
+                <label className="inline-flex items-center gap-2 text-xs text-[#171B2C] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={replaceTimetable}
+                    onChange={(e) => {
+                      setReplaceTimetable(e.target.checked);
+                      setBulkPreview(null);
+                    }}
+                    className="rounded border-[#CBD5E1] text-[#4F46E5]"
+                  />
+                  Close previous timetable slots for these classes (sets end date to 1 day before new effective_from)
+                </label>
+              )}
 
               <div className="flex flex-wrap gap-2.5">
                 <Button variant="outline" loading={bulkLoading} disabled={!bulkFile} onClick={handleBulkPreview}>
@@ -1594,9 +1685,15 @@ export default function InstitutionAdminPage() {
 
               {bulkPreview && (
                 <div className="p-4 rounded-xl bg-[#F7F8FC] border border-[#E8EAF1] text-xs space-y-2">
-                  <p className="font-semibold text-[#171B2C] tabular-nums">
-                    Preview: {bulkPreview.total_rows} rows ·{" "}
-                    <span className="text-[#16A37A]">{bulkPreview.valid_count} valid</span> ·{" "}
+                  <p className="font-semibold text-[#171B2C] tabular-nums flex flex-wrap gap-x-3 gap-y-1">
+                    <span>Preview: {bulkPreview.total_rows} rows</span>
+                    <span className="text-[#16A37A]">{bulkPreview.new_count ?? bulkPreview.valid_count} new</span>
+                    {(bulkPreview.update_count ?? 0) > 0 && (
+                      <span className="text-[#4F46E5]">{bulkPreview.update_count} promote / update</span>
+                    )}
+                    {(bulkPreview.unchanged_count ?? 0) > 0 && (
+                      <span className="text-[#64748B]">{bulkPreview.unchanged_count} unchanged</span>
+                    )}
                     <span className="text-[#DC5555]">{bulkPreview.error_count} errors</span>
                   </p>
                   {bulkPreview.auto_create_classes?.length > 0 && (
@@ -1824,7 +1921,26 @@ export default function InstitutionAdminPage() {
                                 </Button>
                               )}
                             </td>
-                            <td className="px-4 py-3 text-right">
+                            <td className="px-4 py-3 text-right space-x-1.5 whitespace-nowrap">
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                onClick={() => {
+                                  setPromoteModalClass(c);
+                                  setPromoteMode("new");
+                                  const other = classes.find((x) => x.id !== c.id);
+                                  setPromoteTargetId(other ? String(other.id) : "");
+                                  setPromoteName(c.name || "");
+                                  setPromoteCode("");
+                                  setPromoteSem("");
+                                  setPromoteRoom(c.room_no || "");
+                                  setPromoteYear(c.academic_year || "2026-27");
+                                  setPromoteTtAction("end");
+                                  setPromoteTransferCr(false);
+                                }}
+                              >
+                                Promote
+                              </Button>
                               {inUse ? (
                                 <span
                                   title="Reassign or remove enrolled students and timetable slots first"
@@ -2010,6 +2126,162 @@ export default function InstitutionAdminPage() {
           </div>
         )}
       </div>
+
+      {/* Promote Class Cohort Modal */}
+      <Modal
+        open={Boolean(promoteModalClass)}
+        onClose={() => setPromoteModalClass(null)}
+        title={`Promote Class · ${promoteModalClass?.code || ""}`}
+        subtitle="Moves students to the next semester/class while preserving all passwords, bound devices, and past attendance history."
+        maxWidth="max-w-lg"
+      >
+        <form onSubmit={handlePromoteClass} className="space-y-4 text-xs">
+          <div className="inline-flex rounded-[10px] p-1 bg-[#F1F3F9] border border-[#E8EAF1]">
+            <button
+              type="button"
+              onClick={() => setPromoteMode("new")}
+              className={`px-3 py-1.5 rounded-lg font-medium transition ${
+                promoteMode === "new" ? "bg-white text-[#4F46E5] shadow-xs" : "text-[#64748B]"
+              }`}
+            >
+              Create New Class
+            </button>
+            <button
+              type="button"
+              disabled={classes.filter((x) => x.id !== promoteModalClass?.id).length === 0}
+              onClick={() => setPromoteMode("existing")}
+              className={`px-3 py-1.5 rounded-lg font-medium transition disabled:opacity-40 ${
+                promoteMode === "existing" ? "bg-white text-[#4F46E5] shadow-xs" : "text-[#64748B]"
+              }`}
+            >
+              Move to Existing Class
+            </button>
+          </div>
+
+          {promoteMode === "existing" ? (
+            <div className="space-y-1.5">
+              <label className="font-medium text-[#171B2C]">Target Class *</label>
+              <select
+                required
+                value={promoteTargetId}
+                onChange={(e) => setPromoteTargetId(e.target.value)}
+                className={fieldSelectClass}
+              >
+                {classes
+                  .filter((x) => x.id !== promoteModalClass?.id)
+                  .map((c) => (
+                    <option key={c.id} value={c.id}>
+                      Sem {c.semester} · {c.name} ({c.code})
+                    </option>
+                  ))}
+              </select>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              <div className="grid grid-cols-2 gap-2.5">
+                <input
+                  required
+                  value={promoteCode}
+                  onChange={(e) => setPromoteCode(e.target.value)}
+                  placeholder="New Code (e.g. CSE-SEM4) *"
+                  className={fieldInputClass}
+                />
+                <input
+                  required
+                  value={promoteSem}
+                  onChange={(e) => setPromoteSem(e.target.value)}
+                  placeholder="New Semester (e.g. IV) *"
+                  className={fieldInputClass}
+                />
+              </div>
+              <div className="grid grid-cols-3 gap-2.5">
+                <input
+                  required
+                  value={promoteName}
+                  onChange={(e) => setPromoteName(e.target.value)}
+                  placeholder="Class Name"
+                  className={fieldInputClass}
+                />
+                <input
+                  value={promoteRoom}
+                  onChange={(e) => setPromoteRoom(e.target.value)}
+                  placeholder="Room"
+                  className={fieldInputClass}
+                />
+                <input
+                  value={promoteYear}
+                  onChange={(e) => setPromoteYear(e.target.value)}
+                  placeholder="Academic Year"
+                  className={fieldInputClass}
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-2.5">
+                <div className="space-y-1">
+                  <label className="text-[11px] text-[#737B90]">New Term Start</label>
+                  <input
+                    type="date"
+                    required
+                    value={promoteStart}
+                    onChange={(e) => setPromoteStart(e.target.value)}
+                    className={fieldInputClass}
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-[11px] text-[#737B90]">New Term End</label>
+                  <input
+                    type="date"
+                    required
+                    value={promoteEnd}
+                    onChange={(e) => setPromoteEnd(e.target.value)}
+                    className={fieldInputClass}
+                  />
+                </div>
+              </div>
+            </div>
+          )}
+
+          <div className="space-y-1.5 pt-1">
+            <label className="font-medium text-[#171B2C] block">Timetable Handling</label>
+            <div className="space-y-1.5">
+              {[
+                { id: "end", label: "End old timetable & start fresh (recommended)" },
+                { id: "copy", label: "Copy timetable slots to new class & end old" },
+                { id: "keep", label: "Leave old timetable untouched" },
+              ].map((opt) => (
+                <label key={opt.id} className="flex items-center gap-2 cursor-pointer text-[#171B2C]">
+                  <input
+                    type="radio"
+                    name="ttAction"
+                    checked={promoteTtAction === opt.id}
+                    onChange={() => setPromoteTtAction(opt.id as any)}
+                  />
+                  {opt.label}
+                </label>
+              ))}
+            </div>
+          </div>
+
+          {promoteModalClass?.cr_email && (
+            <label className="flex items-center gap-2 cursor-pointer pt-1 text-[#171B2C]">
+              <input
+                type="checkbox"
+                checked={promoteTransferCr}
+                onChange={(e) => setPromoteTransferCr(e.target.checked)}
+              />
+              Transfer existing Class CR ({promoteModalClass.cr_email}) to new class (unchecked resets CR to Student)
+            </label>
+          )}
+
+          <div className="flex justify-end gap-2 pt-2">
+            <Button type="button" variant="outline" onClick={() => setPromoteModalClass(null)}>
+              Cancel
+            </Button>
+            <Button type="submit" loading={promoting}>
+              Promote Cohort
+            </Button>
+          </div>
+        </form>
+      </Modal>
 
       {/* Assign Class CR Modal */}
       <Modal
